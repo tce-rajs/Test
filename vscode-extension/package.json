@@ -1,0 +1,71 @@
+{
+  "name": "tasksnap-vscode",
+  "displayName": "TaskSnap — Quick AI Task & Issue Capture",
+  "description": "Convert rough developer notes, stack traces, and TODO comments into clean GitHub Issues in seconds without leaving VS Code.",
+  "version": "1.0.0",
+  "publisher": "tasksnap",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/vscode-extension/src/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "tasksnap.quickAdd",
+        "title": "TaskSnap: Quick Add Task",
+        "icon": "$(sparkle)"
+      },
+      {
+        "command": "tasksnap.fromTodo",
+        "title": "TaskSnap: Convert TODO to GitHub Issue"
+      },
+      {
+        "command": "tasksnap.viewTasks",
+        "title": "TaskSnap: View Team Issues"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "tasksnap.quickAdd",
+        "key": "ctrl+alt+t",
+        "mac": "cmd+alt+t"
+      }
+    ],
+    "configuration": {
+      "title": "TaskSnap",
+      "properties": {
+        "tasksnap.repository": {
+          "type": "string",
+          "default": "",
+          "description": "Centralized team GitHub repository (owner/repo). Leave blank to auto-detect from git origin."
+        },
+        "tasksnap.aiProvider": {
+          "type": "string",
+          "enum": ["local", "gemini", "openai", "anthropic"],
+          "default": "local",
+          "description": "AI refiner provider. 'local' works offline with zero keys."
+        },
+        "tasksnap.apiKey": {
+          "type": "string",
+          "default": "",
+          "description": "Optional API key for Gemini, OpenAI, or Anthropic when aiProvider is not 'local'."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./tsconfig.json",
+    "watch": "tsc -watch -p ./tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.5",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.7.3"
+  }
+}

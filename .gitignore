@@ -1,0 +1,9 @@
+node_modules/
+dist/
+dist-server/
+out/
+*.vsix
+.env
+.env.local
+data/
+*.log
