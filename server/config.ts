@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
-import { detectGhCliToken } from './services/gitContextService.js';
+import { detectGhCliToken, detectWorkspaceGitContext } from './services/gitContextService.js';
 import type { AIProvider, AppSettings, RuntimeOverrides } from './types.js';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -74,10 +74,16 @@ function detectAIProvider(cfg: {
 export function getConfig(requestOverrides?: RuntimeOverrides): ResolvedConfig {
   const saved = readPersistedOverrides();
 
+  const detectedGitRepo =
+    process.env.TASKSNAP_DISABLE_GH_CLI === '1'
+      ? ''
+      : detectWorkspaceGitContext().detectedRepo || '';
+
   const repository =
     requestOverrides?.repository?.trim() ||
     saved.repository ||
     process.env.GITHUB_REPOSITORY?.trim() ||
+    detectedGitRepo ||
     '';
 
   const githubToken =

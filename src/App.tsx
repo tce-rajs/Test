@@ -340,6 +340,7 @@ export function App() {
 
   const hasDraft = rawInput.trim().length > 0;
   const initials = (developer?.displayName || 'D').slice(0, 2).toUpperCase();
+  const activeStep = lastCreated ? 3 : hasDraft ? 2 : 1;
 
   return (
     <div className="min-h-[100dvh] bg-[#0B0D11] pb-[env(safe-area-inset-bottom)] text-zinc-100">
@@ -423,17 +424,47 @@ export function App() {
                 Quick Task Entry
               </h1>
               <p className="mt-0.5 text-xs text-zinc-400 sm:text-sm">
-                Type or dictate rough notes — live issue preview updates automatically.
+                Describe rough work — AI rephrases it into a clean issue for your approval.
               </p>
             </div>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-[#12151C] px-2.5 py-0.5 text-[11px] text-zinc-400 sm:hidden">
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-[#12151C] px-2.5 py-0.5 text-[11px] text-zinc-300 transition hover:border-zinc-700 sm:hidden"
+            >
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
                   settings.mode === 'github' ? 'bg-emerald-400' : 'bg-amber-400'
                 }`}
               />
               <span className="max-w-[160px] truncate">{settings.repository}</span>
-            </span>
+            </button>
+          </div>
+
+          {/* Clear 3-step visual workflow bar */}
+          <div className="mb-3.5 grid grid-cols-3 gap-1.5 rounded-xl border border-zinc-800/80 bg-[#10131A] p-1.5 text-[11px]">
+            {[
+              { step: 1, label: '1. Write rough note' },
+              { step: 2, label: '2. Rephrase & edit' },
+              { step: 3, label: '3. Confirm & Add' },
+            ].map((item) => {
+              const isCurrent = activeStep === item.step;
+              const isDone = activeStep > item.step || (item.step === 3 && Boolean(lastCreated));
+              return (
+                <div
+                  key={item.step}
+                  className={`flex items-center justify-center rounded-lg px-2 py-1.5 text-center font-medium transition ${
+                    isDone
+                      ? 'bg-emerald-500/15 text-emerald-300'
+                      : isCurrent
+                        ? 'bg-indigo-500/15 text-indigo-200 ring-1 ring-indigo-500/30'
+                        : 'text-zinc-500'
+                  }`}
+                >
+                  <span className="truncate">{item.label}</span>
+                </div>
+              );
+            })}
           </div>
 
           {lastCreated && (
@@ -537,10 +568,10 @@ export function App() {
                       type="button"
                       onClick={() => void handleRegenerate()}
                       disabled={refining || submitting}
-                      className="inline-flex min-h-[32px] items-center gap-1 rounded-lg px-2 py-1 text-xs text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-200 disabled:opacity-50"
+                      className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900/80 px-2.5 py-1 text-xs font-medium text-zinc-200 transition hover:border-indigo-500/50 hover:text-white disabled:opacity-50"
                     >
                       <RefreshCw className={`h-3 w-3 ${refining ? 'animate-spin' : ''}`} />
-                      Regenerate
+                      Rephrase
                     </button>
                     <button
                       type="button"
@@ -616,10 +647,25 @@ export function App() {
                 )}
 
                 <div className="flex flex-col-reverse gap-2.5 pt-0.5 sm:flex-row sm:items-center sm:justify-between">
-                  <span className="text-center text-xs text-zinc-500 sm:text-left">
-                    Submitting as{' '}
-                    <span className="text-zinc-300">@{developer?.username || 'developer'}</span>
-                  </span>
+                  <div className="text-center text-xs text-zinc-500 sm:text-left">
+                    {settings.mode === 'github' ? (
+                      <span>
+                        Creates GitHub Issue in{' '}
+                        <strong className="font-medium text-emerald-300">
+                          {settings.repository}
+                        </strong>{' '}
+                        as <span className="text-zinc-300">@{developer?.username || 'developer'}</span>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setSettingsOpen(true)}
+                        className="text-amber-300/90 underline decoration-amber-500/40 underline-offset-2 transition hover:text-amber-200"
+                      >
+                        Local Demo mode — click to connect GitHub Token for {settings.repository}
+                      </button>
+                    )}
+                  </div>
 
                   <button
                     type="button"

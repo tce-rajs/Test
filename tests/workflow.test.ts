@@ -5,6 +5,7 @@ import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../server/app.js';
 import { clearIdentityCache } from '../server/services/identityService.js';
+import { refineLocally } from '../shared/localRefiner.js';
 
 describe('TaskSnap MVP Submission Workflow', () => {
   let tempDir: string;
@@ -309,5 +310,25 @@ describe('TaskSnap MVP Submission Workflow', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.developer.username).toBe('mobile-dev');
+  });
+
+  it('rephrases rough developer phrases into grammatical titles without verbatim repetition', () => {
+    const crash = refineLocally('login page crash when user click submit without email');
+    expect(crash.title).toBe('Fix login page crashing when clicking submit without email');
+    expect(crash.description).toContain('Investigate and resolve');
+    expect(crash.description).not.toContain('Primary target:');
+
+    const makeSticky = refineLocally('make header sticky on mobile');
+    expect(makeSticky.title).toBe('Make header sticky on mobile');
+
+    const slowApi = refineLocally('api slow when loading 500 users');
+    expect(slowApi.title).toContain('API performance');
+    expect(slowApi.title).not.toContain('Optimize api slow');
+
+    const cantLogout = refineLocally('user cant logout properly');
+    expect(cantLogout.title).toBe('Fix user unable to log out properly');
+
+    const csvBtn = refineLocally('we have to add button to export csv');
+    expect(csvBtn.title).toBe('Add button to export CSV');
   });
 });
