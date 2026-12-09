@@ -302,10 +302,21 @@ describe('TaskSnap MVP Submission Workflow', () => {
     expect(dupCheck.body.similarIssues[0].number).toBe(1);
   });
 
-  it('supports mobile device developer handle override via header', async () => {
-    const app = createApp();
+  it('supports mobile device developer handle override even with shared team GitHub token', async () => {
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === 'https://api.github.com/user') {
+        return new Response(
+          JSON.stringify({ login: 'team-bot', name: 'Team Bot' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('Not found', { status: 404 });
+    });
+
+    const app = createApp(mockFetch as typeof fetch);
     const res = await request(app)
       .get('/api/me')
+      .set('x-github-token', 'ghp_shared_team_token')
       .set('x-developer-handle', '@mobile-dev');
 
     expect(res.status).toBe(200);

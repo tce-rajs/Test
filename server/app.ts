@@ -38,11 +38,12 @@ async function resolveRequestDeveloper(
 ) {
   const identity = await resolveDeveloperIdentity(githubToken, fetchFn);
   const customHandle = req.header('x-developer-handle')?.trim().replace(/^@/, '');
-  if (customHandle && identity.source !== 'github') {
+  if (customHandle) {
     return {
       ...identity,
       username: customHandle,
       displayName: customHandle,
+      avatarUrl: customHandle === identity.username ? identity.avatarUrl : undefined,
     };
   }
   return identity;

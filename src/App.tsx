@@ -367,9 +367,11 @@ export function App() {
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             {developer && (
-              <div
-                className="inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-[#12151C] py-1 pl-1.5 pr-2.5 text-xs"
-                title={`Auto-identified via ${developer.source}`}
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-zinc-800 bg-[#12151C] py-1 pl-1.5 pr-2.5 text-xs transition hover:border-zinc-700"
+                title={`Auto-identified via ${developer.source} (click to change handle)`}
               >
                 {developer.avatarUrl ? (
                   <img
@@ -385,7 +387,7 @@ export function App() {
                 <span className="max-w-[110px] truncate font-medium text-zinc-200 sm:max-w-none">
                   @{developer.username}
                 </span>
-              </div>
+              </button>
             )}
 
             <button
