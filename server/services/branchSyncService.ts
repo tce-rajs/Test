@@ -2,9 +2,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  makeTaskFilename,
-  parseTaskMarkdown,
-  serializeTaskMarkdown,
+  appendTodoToDeveloperMarkdown,
+  getDeveloperTodoFilePath,
+  mergeDeveloperTodoMarkdown,
+  parseDeveloperTodoMarkdown,
   type TaskDocument,
 } from '../../shared/taskDocument.js';
 import type { ResolvedConfig } from '../config.js';
@@ -55,6 +56,10 @@ function walkMarkdownFiles(dir: string): string[] {
     }
   }
   return results;
+}
+
+function authorFromFilePath(filePath: string): string {
+  return path.basename(filePath, '.md');
 }
 
 async function ensureGithubDeveloperBranch(params: {
@@ -108,13 +113,44 @@ async function ensureGithubDeveloperBranch(params: {
     },
   );
 
-  // 422 means branch already exists concurrently
   if (!createRefRes.ok && createRefRes.status !== 422) {
     const errText = await createRefRes.text();
-    throw new Error(`Failed to create branch ${branchName} (${createRefRes.status}): ${errText.slice(0, 180)}`);
+    throw new Error(
+      `Failed to create branch ${branchName} (${createRefRes.status}): ${errText.slice(0, 180)}`,
+    );
   }
 
   return defaultBranch;
+}
+
+async function readGithubFileWithSha(params: {
+  owner: string;
+  repo: string;
+  token: string;
+  filePath: string;
+  ref: string;
+  fetchFn: typeof fetch;
+}): Promise<{ content: string; sha: string; htmlUrl?: string } | null> {
+  const { owner, repo, token, filePath, ref, fetchFn } = params;
+  const encodedPath = filePath.split('/').map(encodeURIComponent).join('/');
+  const res = await fetchFn(
+    `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}?ref=${encodeURIComponent(ref)}`,
+    { headers: githubHeaders(token) },
+  );
+  if (!res.ok) return null;
+
+  const payload = (await res.json()) as {
+    content?: string;
+    sha?: string;
+    html_url?: string;
+  };
+  if (!payload.content || !payload.sha) return null;
+
+  return {
+    content: Buffer.from(payload.content.replace(/\n/g, ''), 'base64').toString('utf8'),
+    sha: payload.sha,
+    htmlUrl: payload.html_url,
+  };
 }
 
 async function ensureRollingPullRequest(params: {
@@ -148,7 +184,7 @@ async function ensureRollingPullRequest(params: {
           title: `tasks: ${developer.displayName} (@${developer.username})`,
           head: branchName,
           base: defaultBranch,
-          body: `Automated rolling todo branch for **${developer.displayName}** (\`@${developer.username}\`). Merge into \`${defaultBranch}\` to consolidate team tasks.`,
+          body: `Updates \`${getDeveloperTodoFilePath(developer.username)}\` with team todos from **${developer.displayName}** (\`@${developer.username}\`).`,
         }),
       },
     );
@@ -179,27 +215,33 @@ export async function pushTaskToBranch(
   }
 
   const branchName = branchOverride?.trim() || getDeveloperBranchName(developer.username);
+  const relFilePath = getDeveloperTodoFilePath(developer.username);
   const id = crypto.randomBytes(2).toString('hex');
   const createdAt = new Date().toISOString();
-  const filename = makeTaskFilename(cleanTitle, id, createdAt);
-  const relFilePath = `tasks/${developer.username}/${filename}`;
-  const markdown = serializeTaskMarkdown({
-    id,
-    title: cleanTitle,
-    author: developer.username,
-    branch: branchName,
-    status: 'open',
-    createdAt,
-    description,
-  });
 
   const useGithub = Boolean(cfg.githubToken && isGithubRepoValid(cfg.repository));
   if (!useGithub) {
     const root = getDemoBranchesRoot(cfg);
-    const branchDir = path.join(root, branchName);
-    const fullPath = path.join(branchDir, relFilePath);
-    fs.mkdirSync(path.dirname(fullPath), { recursive: true });
-    fs.writeFileSync(fullPath, markdown, 'utf8');
+    const branchFile = path.join(root, branchName, relFilePath);
+    const mainFile = path.join(root, 'main', relFilePath);
+
+    let existingContent: string | null = null;
+    if (fs.existsSync(branchFile)) {
+      existingContent = fs.readFileSync(branchFile, 'utf8');
+    } else if (fs.existsSync(mainFile)) {
+      existingContent = fs.readFileSync(mainFile, 'utf8');
+    }
+
+    const updatedMarkdown = appendTodoToDeveloperMarkdown(existingContent, developer.username, {
+      id,
+      title: cleanTitle,
+      status: 'open',
+      createdAt,
+      description,
+    });
+
+    fs.mkdirSync(path.dirname(branchFile), { recursive: true });
+    fs.writeFileSync(branchFile, updatedMarkdown, 'utf8');
 
     const task: TaskDocument = {
       id,
@@ -209,14 +251,14 @@ export async function pushTaskToBranch(
       status: 'open',
       createdAt,
       description: description.trim(),
-      filename,
+      filename: relFilePath,
       source: 'branch',
-      url: `#${branchName}/${filename}`,
+      url: `#${branchName}/${relFilePath}`,
     };
 
     return {
       task,
-      commitUrl: `#${branchName}/${filename}`,
+      commitUrl: `#${branchName}/${relFilePath}`,
       mode: 'demo',
     };
   }
@@ -230,22 +272,47 @@ export async function pushTaskToBranch(
     fetchFn,
   });
 
+  const existingFile = await readGithubFileWithSha({
+    owner,
+    repo,
+    token: cfg.githubToken,
+    filePath: relFilePath,
+    ref: branchName,
+    fetchFn,
+  });
+
+  const updatedMarkdown = appendTodoToDeveloperMarkdown(
+    existingFile?.content ?? null,
+    developer.username,
+    {
+      id,
+      title: cleanTitle,
+      status: 'open',
+      createdAt,
+      description,
+    },
+  );
+
+  const encodedPath = relFilePath.split('/').map(encodeURIComponent).join('/');
   const putRes = await fetchFn(
-    `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${relFilePath.split('/').map(encodeURIComponent).join('/')}`,
+    `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}`,
     {
       method: 'PUT',
       headers: githubHeaders(cfg.githubToken),
       body: JSON.stringify({
         message: `chore(todo): ${cleanTitle}`,
-        content: Buffer.from(markdown, 'utf8').toString('base64'),
+        content: Buffer.from(updatedMarkdown, 'utf8').toString('base64'),
         branch: branchName,
+        ...(existingFile?.sha ? { sha: existingFile.sha } : {}),
       }),
     },
   );
 
   if (!putRes.ok) {
     const errText = await putRes.text();
-    throw new Error(`Failed to commit task to ${branchName} (${putRes.status}): ${errText.slice(0, 220)}`);
+    throw new Error(
+      `Failed to commit todo to ${branchName} (${putRes.status}): ${errText.slice(0, 220)}`,
+    );
   }
 
   const putData = (await putRes.json()) as {
@@ -271,7 +338,7 @@ export async function pushTaskToBranch(
     status: 'open',
     createdAt,
     description: description.trim(),
-    filename,
+    filename: relFilePath,
     source: 'branch',
     url: putData.content?.html_url || putData.commit?.html_url,
   };
@@ -312,32 +379,31 @@ async function readGithubBranchTaskFiles(params: {
         item.path!.endsWith('.md'),
     )
     .map((item) => item.path)
-    .slice(0, 60);
+    .slice(0, 50);
 
-  const docs = await Promise.all(
+  const fileDocs = await Promise.all(
     mdPaths.map(async (filePath) => {
-      const contentRes = await fetchFn(
-        `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${filePath.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(branch)}`,
-        { headers: githubHeaders(token) },
-      );
-      if (!contentRes.ok) return null;
-      const payload = (await contentRes.json()) as {
-        content?: string;
-        encoding?: string;
-        html_url?: string;
-      };
-      if (!payload.content) return null;
-      const raw = Buffer.from(payload.content.replace(/\n/g, ''), 'base64').toString('utf8');
-      return parseTaskMarkdown(raw, {
-        filename: path.basename(filePath),
+      const file = await readGithubFileWithSha({
+        owner,
+        repo,
+        token,
+        filePath,
+        ref: branch,
+        fetchFn,
+      });
+      if (!file) return [];
+      const author = authorFromFilePath(filePath);
+      return parseDeveloperTodoMarkdown(file.content, {
+        author,
+        filename: filePath,
         branch,
         source,
-        url: payload.html_url,
+        url: file.htmlUrl,
       });
     }),
   );
 
-  return docs.filter((d): d is TaskDocument => Boolean(d));
+  return fileDocs.flat();
 }
 
 export async function listAllBranchTasks(
@@ -356,13 +422,16 @@ export async function listAllBranchTasks(
 
     for (const file of walkMarkdownFiles(path.join(mainDir, 'tasks'))) {
       const raw = fs.readFileSync(file, 'utf8');
-      const parsed = parseTaskMarkdown(raw, {
-        filename: path.basename(file),
+      const author = authorFromFilePath(file);
+      const rel = `tasks/${path.basename(file)}`;
+      const parsed = parseDeveloperTodoMarkdown(raw, {
+        author,
+        filename: rel,
         branch: 'main',
         source: 'main',
-        url: `#main/${path.basename(file)}`,
+        url: `#main/${rel}`,
       });
-      if (parsed) seen.set(parsed.filename, parsed);
+      for (const doc of parsed) seen.set(doc.id, doc);
     }
 
     const tasksBranchDir = path.join(root, 'tasks');
@@ -371,14 +440,17 @@ export async function listAllBranchTasks(
         const branchName = `tasks/${devFolder}`;
         for (const file of walkMarkdownFiles(path.join(tasksBranchDir, devFolder))) {
           const raw = fs.readFileSync(file, 'utf8');
-          const parsed = parseTaskMarkdown(raw, {
-            filename: path.basename(file),
+          const author = authorFromFilePath(file);
+          const rel = `tasks/${path.basename(file)}`;
+          const parsed = parseDeveloperTodoMarkdown(raw, {
+            author,
+            filename: rel,
             branch: branchName,
             source: 'branch',
-            url: `#${branchName}/${path.basename(file)}`,
+            url: `#${branchName}/${rel}`,
           });
-          if (parsed && !seen.has(parsed.filename)) {
-            seen.set(parsed.filename, parsed);
+          for (const doc of parsed) {
+            if (!seen.has(doc.id)) seen.set(doc.id, doc);
           }
         }
       }
@@ -397,7 +469,8 @@ export async function listAllBranchTasks(
   }
 
   const branches = (await branchesRes.json()) as Array<{ name: string }>;
-  const defaultBranch = branches.find((b) => b.name === 'main' || b.name === 'master')?.name || 'main';
+  const defaultBranch =
+    branches.find((b) => b.name === 'main' || b.name === 'master')?.name || 'main';
 
   const seen = new Map<string, TaskDocument>();
   const mainDocs = await readGithubBranchTaskFiles({
@@ -409,7 +482,7 @@ export async function listAllBranchTasks(
     fetchFn,
   });
   for (const doc of mainDocs) {
-    seen.set(doc.filename, doc);
+    seen.set(doc.id, doc);
   }
 
   const taskBranches = branches
@@ -431,8 +504,8 @@ export async function listAllBranchTasks(
 
   for (const branchDocs of branchDocsList) {
     for (const doc of branchDocs) {
-      if (!seen.has(doc.filename)) {
-        seen.set(doc.filename, doc);
+      if (!seen.has(doc.id)) {
+        seen.set(doc.id, doc);
       }
     }
   }
@@ -458,8 +531,19 @@ export async function mergeBranchIntoMain(
     for (const srcFile of walkMarkdownFiles(branchDir)) {
       const rel = path.relative(branchDir, srcFile);
       const destFile = path.join(root, 'main', rel);
+      const branchContent = fs.readFileSync(srcFile, 'utf8');
+      const existingMainContent = fs.existsSync(destFile)
+        ? fs.readFileSync(destFile, 'utf8')
+        : null;
+      const author = authorFromFilePath(srcFile);
+      const mergedMarkdown = mergeDeveloperTodoMarkdown(
+        existingMainContent,
+        branchContent,
+        author,
+      );
+
       fs.mkdirSync(path.dirname(destFile), { recursive: true });
-      fs.copyFileSync(srcFile, destFile);
+      fs.writeFileSync(destFile, mergedMarkdown, 'utf8');
       mergedFiles += 1;
     }
     fs.rmSync(branchDir, { recursive: true, force: true });

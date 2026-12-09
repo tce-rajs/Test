@@ -161,11 +161,31 @@ describe('TaskSnap Branch-Based Todo & Analyzer Workflow', () => {
     expect(afterMerge.body.analysis.mergedCount).toBe(1);
     expect(afterMerge.body.analysis.unmergedBranchCount).toBe(1);
     expect(afterMerge.body.analysis.totalTasks).toBe(2);
+
+    // Second todo by Alex should append to the same tasks/alex.md file cleanly
+    const secondAlex = await request(app)
+      .post('/api/tasks')
+      .set('x-developer-handle', 'alex')
+      .send({
+        title: 'Add loading spinner to login button',
+        description: '### Summary\nShow spinner while authenticating.',
+        approved: true,
+      });
+    expect(secondAlex.status).toBe(201);
+    expect(secondAlex.body.task.filename).toBe('tasks/alex.md');
+
+    const alexMergedFile = fs.readFileSync(
+      path.join(demoBranchesDir, 'tasks', 'alex', 'tasks', 'alex.md'),
+      'utf8',
+    );
+    expect(alexMergedFile).toContain('Fix JWT refresh race condition on Safari mobile');
+    expect(alexMergedFile).toContain('Add loading spinner to login button');
   });
 
-  it('creates developer branch, commits task Markdown, and opens rolling PR via GitHub API', async () => {
+  it('creates developer branch, commits single tasks/<user>.md file, and opens rolling PR via GitHub API', async () => {
     let createdBranchRef: string | null = null;
     let committedPath: string | null = null;
+    let committedContent = '';
     let createdPrHead: string | null = null;
 
     const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -187,11 +207,22 @@ describe('TaskSnap Branch-Based Todo & Analyzer Workflow', () => {
         createdBranchRef = body.ref;
         return new Response(JSON.stringify({ ref: body.ref }), { status: 201 });
       }
-      if (url.startsWith('https://api.github.com/repos/tce-rajs/Test/contents/tasks/') && init?.method === 'PUT') {
+      if (
+        url.startsWith('https://api.github.com/repos/tce-rajs/Test/contents/tasks/alex-dev.md') &&
+        (!init?.method || init.method === 'GET')
+      ) {
+        return new Response('Not found', { status: 404 });
+      }
+      if (
+        url === 'https://api.github.com/repos/tce-rajs/Test/contents/tasks/alex-dev.md' &&
+        init?.method === 'PUT'
+      ) {
+        const body = JSON.parse(String(init.body)) as { content: string };
         committedPath = url;
+        committedContent = Buffer.from(body.content, 'base64').toString('utf8');
         return new Response(
           JSON.stringify({
-            content: { html_url: 'https://github.com/tce-rajs/Test/blob/tasks/alex-dev/task.md' },
+            content: { html_url: 'https://github.com/tce-rajs/Test/blob/tasks/alex-dev/tasks/alex-dev.md' },
             commit: { html_url: 'https://github.com/tce-rajs/Test/commit/def456' },
           }),
           { status: 201 },
@@ -225,7 +256,9 @@ describe('TaskSnap Branch-Based Todo & Analyzer Workflow', () => {
     expect(res.status).toBe(201);
     expect(res.body.mode).toBe('github');
     expect(createdBranchRef).toBe('refs/heads/tasks/alex-dev');
-    expect(committedPath).toContain('tasks/alex-dev/');
+    expect(committedPath).toBe('https://api.github.com/repos/tce-rajs/Test/contents/tasks/alex-dev.md');
+    expect(committedContent).toContain('# Todos — @alex-dev');
+    expect(committedContent).toContain('## [ ] Add CSV export button');
     expect(createdPrHead).toBe('tasks/alex-dev');
     expect(res.body.prUrl).toBe('https://github.com/tce-rajs/Test/pull/7');
   });
