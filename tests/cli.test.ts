@@ -15,7 +15,6 @@ function createInteractiveStreams(answers: string[]) {
     outputText += String(chunk);
   });
 
-  // Feed scripted answers asynchronously as readline prompts
   let idx = 0;
   const feedNext = () => {
     if (idx < answers.length) {
@@ -37,13 +36,14 @@ function createInteractiveStreams(answers: string[]) {
 
 describe('TaskSnap Terminal CLI', () => {
   let tempDir: string;
-  let demoPath: string;
+  let demoBranchesDir: string;
 
   beforeEach(() => {
     clearIdentityCache();
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tasksnap-cli-'));
-    demoPath = path.join(tempDir, 'demo-issues.json');
-    process.env.DEMO_ISSUES_PATH = demoPath;
+    demoBranchesDir = path.join(tempDir, 'demo-branches');
+    process.env.DEMO_BRANCHES_DIR = demoBranchesDir;
+    process.env.DEMO_ISSUES_PATH = path.join(tempDir, 'demo-issues.json');
     process.env.TASKSNAP_DISABLE_GH_CLI = '1';
     delete process.env.GITHUB_TOKEN;
     delete process.env.GITHUB_REPOSITORY;
@@ -53,50 +53,52 @@ describe('TaskSnap Terminal CLI', () => {
   });
 
   afterEach(() => {
+    delete process.env.DEMO_BRANCHES_DIR;
     delete process.env.DEMO_ISSUES_PATH;
     delete process.env.TASKSNAP_DISABLE_GH_CLI;
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
-  it('refines rough arg and creates issue on Enter confirmation', async () => {
+  it('rephrases rough arg and pushes to individual branch on Enter confirmation', async () => {
     const io = createInteractiveStreams(['']);
     const code = await runCli(['fixed', 'jwt', 'expiry', 'bug', 'on', 'safari'], io);
 
     expect(code).toBe(0);
-    expect(io.getOutput()).toContain('Added #1:');
-    const saved = JSON.parse(fs.readFileSync(demoPath, 'utf8'));
-    expect(saved).toHaveLength(1);
-    expect(saved[0].title.toLowerCase()).toContain('jwt');
+    expect(io.getOutput()).toContain('Pushed to tasks/');
+    expect(fs.existsSync(demoBranchesDir)).toBe(true);
   });
 
-  it('allows editing title before confirming in CLI', async () => {
+  it('allows editing title before pushing in CLI', async () => {
     const io = createInteractiveStreams(['e', 'Fix Safari JWT refresh race', '', '']);
     const code = await runCli(['fixed jwt bug'], io);
 
     expect(code).toBe(0);
-    const saved = JSON.parse(fs.readFileSync(demoPath, 'utf8'));
-    expect(saved).toHaveLength(1);
-    expect(saved[0].title).toBe('Fix Safari JWT refresh race');
+    expect(io.getOutput()).toContain('Fix Safari JWT refresh race');
   });
 
-  it('cancels cleanly without submitting when user presses c', async () => {
+  it('cancels cleanly without pushing when user presses c', async () => {
     const io = createInteractiveStreams(['c']);
     const code = await runCli(['need to refactor cache layer'], io);
 
     expect(code).toBe(0);
     expect(io.getOutput()).toContain('Cancelled');
-    expect(fs.existsSync(demoPath)).toBe(false);
+    expect(fs.existsSync(demoBranchesDir)).toBe(false);
   });
 
-  it('lists centralized todos with tasksnap list', async () => {
-    const addIo = createInteractiveStreams(['']);
-    await runCli(['implement webhook retries'], addIo);
+  it('lists, analyzes duplicates, and merges developer branches', async () => {
+    await runCli(['--branch', 'tasks/alex', 'fix jwt refresh bug on safari'], createInteractiveStreams(['']));
+    await runCli(['--branch', 'tasks/priya', 'fix jwt refresh bug on safari mobile'], createInteractiveStreams(['']));
 
     const listIo = createInteractiveStreams([]);
-    const code = await runCli(['list', '--all'], listIo);
+    expect(await runCli(['list'], listIo)).toBe(0);
+    expect(listIo.getOutput()).toContain('2 todo(s)');
 
-    expect(code).toBe(0);
-    expect(listIo.getOutput()).toContain('#1 [open]');
-    expect(listIo.getOutput()).toContain('webhook retries');
+    const analyzeIo = createInteractiveStreams([]);
+    expect(await runCli(['analyze'], analyzeIo)).toBe(0);
+    expect(analyzeIo.getOutput()).toContain('Duplicates: 1');
+
+    const mergeIo = createInteractiveStreams([]);
+    expect(await runCli(['merge', 'tasks/alex'], mergeIo)).toBe(0);
+    expect(mergeIo.getOutput()).toContain('Merged tasks/alex into main');
   });
 });

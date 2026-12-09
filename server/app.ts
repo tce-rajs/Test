@@ -1,15 +1,21 @@
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
+import { findSimilarIssues, type TaskContext } from '../shared/localRefiner.js';
+import { analyzeTeamTasks } from '../shared/taskAnalyzer.js';
 import {
   clearRuntimeOverrides,
   getAppSettings,
   getConfig,
   saveRuntimeOverrides,
 } from './config.js';
-import { findSimilarIssues, type TaskContext } from '../shared/localRefiner.js';
 import { refineTaskInput } from './services/aiRefiner.js';
-import { createCentralizedIssue, listCentralizedIssues } from './services/githubService.js';
+import {
+  getDeveloperBranchName,
+  listAllBranchTasks,
+  mergeBranchIntoMain,
+  pushTaskToBranch,
+} from './services/branchSyncService.js';
 import { clearIdentityCache, resolveDeveloperIdentity } from './services/identityService.js';
 import type { AIProvider, RuntimeOverrides } from './types.js';
 
@@ -57,13 +63,17 @@ export function createApp(fetchFn: typeof fetch = fetch) {
     res.json({ ok: true });
   });
 
-  // Automatic developer identification + current workspace mode
+  // Automatic developer identification + developer branch + workspace mode
   app.get('/api/me', async (req, res) => {
     try {
       const cfg = getConfig(extractRequestOverrides(req));
       const developer = await resolveRequestDeveloper(req, cfg.githubToken, fetchFn);
       const settings = getAppSettings(cfg);
-      res.json({ developer, settings });
+      res.json({
+        developer,
+        branch: getDeveloperBranchName(developer.username),
+        settings,
+      });
     } catch (error) {
       res.status(500).json({
         error: error instanceof Error ? error.message : 'Failed to identify developer',
@@ -71,7 +81,7 @@ export function createApp(fetchFn: typeof fetch = fetch) {
     }
   });
 
-  // Lightweight team/repo setup endpoint (persists optional runtime settings)
+  // Lightweight team/repo setup endpoint
   app.post('/api/settings', async (req, res) => {
     try {
       const body = req.body as RuntimeOverrides & { reset?: boolean };
@@ -89,9 +99,13 @@ export function createApp(fetchFn: typeof fetch = fetch) {
       }
       clearIdentityCache();
       const cfg = getConfig();
-      const developer = await resolveDeveloperIdentity(cfg.githubToken, fetchFn);
+      const developer = await resolveRequestDeveloper(req, cfg.githubToken, fetchFn);
       const settings = getAppSettings(cfg);
-      res.json({ developer, settings });
+      res.json({
+        developer,
+        branch: getDeveloperBranchName(developer.username),
+        settings,
+      });
     } catch (error) {
       res.status(400).json({
         error: error instanceof Error ? error.message : 'Failed to update settings',
@@ -99,32 +113,55 @@ export function createApp(fetchFn: typeof fetch = fetch) {
     }
   });
 
-  // Convert rough developer note into professional task title & description
+  // AI chatbox refinement + cross-branch duplicate check
   app.post('/api/tasks/refine', async (req, res) => {
     try {
-      const { rawInput, context } = req.body as {
+      const { rawInput, context, followUp } = req.body as {
         rawInput?: string;
         context?: TaskContext;
+        followUp?: {
+          instruction: string;
+          currentTitle: string;
+          currentDescription: string;
+        };
       };
-      if (!rawInput || typeof rawInput !== 'string' || !rawInput.trim()) {
+
+      if (
+        (!rawInput || typeof rawInput !== 'string' || !rawInput.trim()) &&
+        !followUp?.instruction?.trim()
+      ) {
         res.status(400).json({ error: 'Please describe your task before refining.' });
         return;
       }
-      if (rawInput.length > 8000) {
+      if (rawInput && rawInput.length > 8000) {
         res.status(400).json({ error: 'Input is too long (max 8000 characters).' });
         return;
       }
 
       const cfg = getConfig(extractRequestOverrides(req));
       const developer = await resolveRequestDeveloper(req, cfg.githubToken, fetchFn);
-      const refined = await refineTaskInput(rawInput, developer, cfg, fetchFn, context);
+      const refined = await refineTaskInput(
+        rawInput || '',
+        developer,
+        cfg,
+        fetchFn,
+        context,
+        followUp,
+      );
 
       let similarIssues: ReturnType<typeof findSimilarIssues> = [];
       try {
-        const openIssues = await listCentralizedIssues({ cfg, state: 'open', limit: 30 }, fetchFn);
-        similarIssues = findSimilarIssues(refined.title, openIssues);
+        const allTasks = await listAllBranchTasks({ cfg }, fetchFn);
+        similarIssues = findSimilarIssues(
+          refined.title,
+          allTasks.map((t, idx) => ({
+            number: idx + 1,
+            title: `${t.title} (${t.branch})`,
+            url: t.url || '',
+          })),
+        );
       } catch {
-        // Duplicate check is best-effort and never blocks refinement
+        // Best-effort cross-branch duplicate check
       }
 
       res.json({ refined, developer, similarIssues });
@@ -135,18 +172,19 @@ export function createApp(fetchFn: typeof fetch = fetch) {
     }
   });
 
-  // Explicit developer approval -> create GitHub Issue in centralized repository
+  // Explicit developer approval -> commit & push task file to individual branch
   app.post('/api/tasks', async (req, res) => {
     try {
-      const { title, description, approved } = req.body as {
+      const { title, description, approved, branch } = req.body as {
         title?: string;
         description?: string;
         approved?: boolean;
+        branch?: string;
       };
 
       if (approved !== true) {
         res.status(400).json({
-          error: 'Explicit developer approval is required before submitting to GitHub.',
+          error: 'Explicit developer approval is required before pushing to your branch.',
         });
         return;
       }
@@ -158,39 +196,75 @@ export function createApp(fetchFn: typeof fetch = fetch) {
 
       const cfg = getConfig(extractRequestOverrides(req));
       const developer = await resolveRequestDeveloper(req, cfg.githubToken, fetchFn);
-      const issue = await createCentralizedIssue(
+      const pushed = await pushTaskToBranch(
         {
           title,
           description: typeof description === 'string' ? description : '',
           developer,
           cfg,
+          branchOverride: branch,
         },
         fetchFn,
       );
 
-      res.status(201).json({ issue });
+      res.status(201).json(pushed);
     } catch (error) {
       res.status(502).json({
-        error: error instanceof Error ? error.message : 'Failed to create issue',
+        error: error instanceof Error ? error.message : 'Failed to push task to branch',
       });
     }
   });
 
-  // Secondary centralized task tracking feed
+  // Fetch consolidated tasks across main + unmerged individual branches + analysis
   app.get('/api/tasks', async (req, res) => {
     try {
-      const stateParam = req.query.state;
-      const state =
-        stateParam === 'closed' || stateParam === 'all' ? stateParam : 'open';
-      const limit = Math.min(Math.max(Number(req.query.limit) || 30, 1), 100);
-
+      const statusParam = req.query.status;
       const cfg = getConfig(extractRequestOverrides(req));
-      const issues = await listCentralizedIssues({ cfg, state, limit }, fetchFn);
+      const allTasks = await listAllBranchTasks({ cfg }, fetchFn);
+      const filtered =
+        statusParam === 'open' || statusParam === 'closed'
+          ? allTasks.filter((t) => t.status === statusParam)
+          : allTasks;
+
+      const analysis = analyzeTeamTasks(allTasks);
       const settings = getAppSettings(cfg);
-      res.json({ issues, settings });
+      res.json({ tasks: filtered, analysis, settings });
     } catch (error) {
       res.status(502).json({
         error: error instanceof Error ? error.message : 'Failed to load repository tasks',
+      });
+    }
+  });
+
+  // Dedicated team & duplicate analyzer endpoint
+  app.get('/api/analyze', async (req, res) => {
+    try {
+      const cfg = getConfig(extractRequestOverrides(req));
+      const tasks = await listAllBranchTasks({ cfg }, fetchFn);
+      const analysis = analyzeTeamTasks(tasks);
+      const settings = getAppSettings(cfg);
+      res.json({ tasks, analysis, settings });
+    } catch (error) {
+      res.status(502).json({
+        error: error instanceof Error ? error.message : 'Failed to analyze team tasks',
+      });
+    }
+  });
+
+  // Merge an individual developer's todo branch into main
+  app.post('/api/branches/merge', async (req, res) => {
+    try {
+      const { branch } = req.body as { branch?: string };
+      if (!branch || !branch.trim()) {
+        res.status(400).json({ error: 'Branch name is required.' });
+        return;
+      }
+      const cfg = getConfig(extractRequestOverrides(req));
+      const result = await mergeBranchIntoMain({ cfg, branch: branch.trim() }, fetchFn);
+      res.json(result);
+    } catch (error) {
+      res.status(502).json({
+        error: error instanceof Error ? error.message : 'Failed to merge branch',
       });
     }
   });

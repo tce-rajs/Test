@@ -10,15 +10,18 @@ import {
   MicOff,
   RefreshCw,
   RotateCcw,
+  Send,
   Settings,
   Sparkles,
   Terminal,
 } from 'lucide-react';
-import { findSimilarIssues, refineLocally } from '../shared/localRefiner';
+import { refineLocally } from '../shared/localRefiner';
+import { computeTaskSimilarity } from '../shared/taskAnalyzer';
 import {
-  confirmAndCreateTask,
+  approveAndPushTask,
   fetchIdentityAndSettings,
   fetchTasks,
+  mergeBranch,
   refineTask,
   updateSettings,
 } from './api';
@@ -28,10 +31,12 @@ import { TaskFeed } from './components/TaskFeed';
 import type {
   AppSettings,
   DeveloperIdentity,
+  PushTaskResult,
   RefinedTask,
   SettingsUpdatePayload,
   SimilarIssueCandidate,
-  TaskIssue,
+  TaskDocument,
+  TeamAnalysisReport,
 } from './types';
 
 interface SpeechRecognitionAlternativeLike {
@@ -86,6 +91,7 @@ export function App() {
   const { isQuickMode, initialText } = useMemo(() => getInitialSharePrefill(), []);
 
   const [developer, setDeveloper] = useState<DeveloperIdentity | null>(null);
+  const [targetBranch, setTargetBranch] = useState('tasks/developer');
   const [settings, setSettings] = useState<AppSettings>({
     repository: 'team/central-tasks (Demo)',
     hasGithubToken: false,
@@ -95,6 +101,7 @@ export function App() {
   });
 
   const [rawInput, setRawInput] = useState(initialText);
+  const [followUpInput, setFollowUpInput] = useState('');
   const [draftTitle, setDraftTitle] = useState('');
   const [draftDescription, setDraftDescription] = useState('');
   const [hasManualEdits, setHasManualEdits] = useState(false);
@@ -107,10 +114,10 @@ export function App() {
   const [submitting, setSubmitting] = useState(false);
   const [listening, setListening] = useState(false);
   const [error, setError] = useState('');
-  const [lastCreated, setLastCreated] = useState<TaskIssue | null>(null);
+  const [lastPushed, setLastPushed] = useState<PushTaskResult | null>(null);
 
-  const [issues, setIssues] = useState<TaskIssue[]>([]);
-  const [issueState, setIssueState] = useState<'open' | 'closed' | 'all'>('open');
+  const [tasks, setTasks] = useState<TaskDocument[]>([]);
+  const [analysis, setAnalysis] = useState<TeamAnalysisReport | null>(null);
   const [feedLoading, setFeedLoading] = useState(!isQuickMode);
   const [feedError, setFeedError] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -120,24 +127,25 @@ export function App() {
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const speechSupported = useMemo(() => Boolean(getSpeechRecognitionCtor()), []);
 
-  const loadWorkspace = useCallback(async (stateOverride?: 'open' | 'closed' | 'all') => {
-    const activeState = stateOverride ?? issueState;
+  const loadWorkspace = useCallback(async () => {
     if (!isQuickMode) setFeedLoading(true);
     setFeedError('');
     try {
       const meRes = await fetchIdentityAndSettings();
       setDeveloper(meRes.developer);
+      setTargetBranch(meRes.branch);
       setSettings(meRes.settings);
       if (!isQuickMode) {
-        const tasksRes = await fetchTasks(activeState);
-        setIssues(tasksRes.issues);
+        const tasksRes = await fetchTasks('all');
+        setTasks(tasksRes.tasks);
+        setAnalysis(tasksRes.analysis);
       }
     } catch (err) {
       setFeedError(err instanceof Error ? err.message : 'Unable to load workspace');
     } finally {
       setFeedLoading(false);
     }
-  }, [isQuickMode, issueState]);
+  }, [isQuickMode]);
 
   useEffect(() => {
     void loadWorkspace();
@@ -147,7 +155,7 @@ export function App() {
     };
   }, [loadWorkspace]);
 
-  // Instant 0ms live preview + automatic debounced LLM upgrade as developer types or speaks
+  // Instant 0ms live preview + automatic debounced LLM upgrade
   useEffect(() => {
     const trimmed = rawInput.trim();
     if (!trimmed) {
@@ -175,7 +183,7 @@ export function App() {
     const timer = window.setTimeout(async () => {
       setRefining(true);
       try {
-        const res = await refineTask(trimmed, controller.signal);
+        const res = await refineTask({ rawInput: trimmed }, controller.signal);
         if (!controller.signal.aborted) {
           setDraftTitle(res.refined.title);
           setDraftDescription(res.refined.description);
@@ -200,11 +208,39 @@ export function App() {
     };
   }, [rawInput, settings.aiProvider, hasManualEdits]);
 
-  const similarIssues = useMemo(() => {
+  const duplicateWarnings = useMemo(() => {
     if (!draftTitle.trim()) return [];
-    const localMatches = findSimilarIssues(draftTitle, issues);
-    return localMatches.length > 0 ? localMatches : remoteSimilar;
-  }, [draftTitle, issues, remoteSimilar]);
+    const probe: TaskDocument = {
+      id: 'draft',
+      title: draftTitle,
+      description: draftDescription,
+      author: developer?.username || 'me',
+      branch: targetBranch,
+      status: 'open',
+      createdAt: new Date().toISOString(),
+      filename: 'draft.md',
+      source: 'branch',
+    };
+    const localMatches = tasks
+      .map((t) => ({ task: t, score: computeTaskSimilarity(probe, t) }))
+      .filter((m) => m.score >= 0.35)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 2);
+
+    if (localMatches.length > 0) {
+      return localMatches.map((m) => ({
+        title: m.task.title,
+        branch: m.task.source === 'main' ? 'main' : m.task.branch,
+        author: m.task.author,
+      }));
+    }
+
+    return remoteSimilar.map((s) => ({
+      title: s.title,
+      branch: 'repo',
+      author: '',
+    }));
+  }, [draftTitle, draftDescription, developer?.username, targetBranch, tasks, remoteSimilar]);
 
   function toggleVoiceCapture() {
     if (listening) {
@@ -230,7 +266,7 @@ export function App() {
       const next = baseText ? `${baseText} ${transcript.trim()}` : transcript.trim();
       setRawInput(next);
       setHasManualEdits(false);
-      if (lastCreated) setLastCreated(null);
+      if (lastPushed) setLastPushed(null);
     };
     recognition.onerror = () => setListening(false);
     recognition.onend = () => setListening(false);
@@ -240,7 +276,34 @@ export function App() {
     recognition.start();
   }
 
-  async function handleRegenerate() {
+  async function handleFollowUpChat() {
+    const instruction = followUpInput.trim();
+    if (!instruction || refining) return;
+    setError('');
+    setRefining(true);
+    setHasManualEdits(true);
+    try {
+      const res = await refineTask({
+        rawInput: rawInput.trim(),
+        followUp: {
+          instruction,
+          currentTitle: draftTitle,
+          currentDescription: draftDescription,
+        },
+      });
+      setDraftTitle(res.refined.title);
+      setDraftDescription(res.refined.description);
+      setRefinedMeta({ provider: res.refined.provider, model: res.refined.model });
+      setRemoteSimilar(res.similarIssues || []);
+      setFollowUpInput('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to apply follow-up');
+    } finally {
+      setRefining(false);
+    }
+  }
+
+  async function handleRephrase() {
     const trimmed = rawInput.trim();
     if (!trimmed || refining) return;
     setError('');
@@ -256,39 +319,41 @@ export function App() {
 
     setRefining(true);
     try {
-      const res = await refineTask(trimmed);
+      const res = await refineTask({ rawInput: trimmed });
       setDraftTitle(res.refined.title);
       setDraftDescription(res.refined.description);
       setRefinedMeta({ provider: res.refined.provider, model: res.refined.model });
       setRemoteSimilar(res.similarIssues || []);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to regenerate draft');
+      setError(err instanceof Error ? err.message : 'Failed to rephrase draft');
     } finally {
       setRefining(false);
     }
   }
 
-  async function handleConfirmAndAdd() {
+  async function handleApproveAndPush() {
     const titleToSubmit = draftTitle.trim();
     if (!titleToSubmit || submitting) return;
     setError('');
     setSubmitting(true);
     try {
-      const { issue } = await confirmAndCreateTask({
+      const pushed = await approveAndPushTask({
         title: titleToSubmit,
         description: draftDescription,
+        branch: targetBranch,
       });
-      setLastCreated(issue);
-      setIssues((prev) => [issue, ...prev.filter((item) => item.id !== issue.id)]);
+      setLastPushed(pushed);
       setRawInput('');
+      setFollowUpInput('');
       setDraftTitle('');
       setDraftDescription('');
       setRefinedMeta(null);
       setRemoteSimilar([]);
       setHasManualEdits(false);
+      await loadWorkspace();
       setTimeout(() => rawInputRef.current?.focus(), 20);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create issue');
+      setError(err instanceof Error ? err.message : 'Failed to push task to branch');
     } finally {
       setSubmitting(false);
     }
@@ -296,6 +361,7 @@ export function App() {
 
   function handleClear() {
     setRawInput('');
+    setFollowUpInput('');
     setDraftTitle('');
     setDraftDescription('');
     setRefinedMeta(null);
@@ -305,28 +371,21 @@ export function App() {
     setTimeout(() => rawInputRef.current?.focus(), 20);
   }
 
-  async function handleChangeIssueState(nextState: 'open' | 'closed' | 'all') {
-    setIssueState(nextState);
-    setFeedLoading(true);
-    setFeedError('');
-    try {
-      const tasksRes = await fetchTasks(nextState);
-      setIssues(tasksRes.issues);
-    } catch (err) {
-      setFeedError(err instanceof Error ? err.message : 'Unable to load tasks');
-    } finally {
-      setFeedLoading(false);
-    }
-  }
-
   async function handleSaveSettings(payload: SettingsUpdatePayload) {
     const res = await updateSettings(payload);
     setDeveloper(res.developer);
+    setTargetBranch(res.branch);
     setSettings(res.settings);
     if (!isQuickMode) {
-      const tasksRes = await fetchTasks(issueState);
-      setIssues(tasksRes.issues);
+      const tasksRes = await fetchTasks('all');
+      setTasks(tasksRes.tasks);
+      setAnalysis(tasksRes.analysis);
     }
+  }
+
+  async function handleMergeBranch(branch: string) {
+    await mergeBranch(branch);
+    await loadWorkspace();
   }
 
   function handleShortcutKeyDown(
@@ -334,13 +393,13 @@ export function App() {
   ) {
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && draftTitle.trim()) {
       e.preventDefault();
-      void handleConfirmAndAdd();
+      void handleApproveAndPush();
     }
   }
 
   const hasDraft = rawInput.trim().length > 0;
   const initials = (developer?.displayName || 'D').slice(0, 2).toUpperCase();
-  const activeStep = lastCreated ? 3 : hasDraft ? 2 : 1;
+  const activeStep = lastPushed ? 3 : hasDraft ? 2 : 1;
 
   return (
     <div className="min-h-[100dvh] bg-[#0B0D11] pb-[env(safe-area-inset-bottom)] text-zinc-100">
@@ -361,7 +420,7 @@ export function App() {
                 }`}
               />
               <GitBranch className="h-3 w-3 text-zinc-500" />
-              <span className="max-w-[180px] truncate">{settings.repository}</span>
+              <span className="max-w-[160px] truncate">{settings.repository}</span>
             </span>
           </div>
 
@@ -371,7 +430,7 @@ export function App() {
                 type="button"
                 onClick={() => setSettingsOpen(true)}
                 className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-zinc-800 bg-[#12151C] py-1 pl-1.5 pr-2.5 text-xs transition hover:border-zinc-700"
-                title={`Auto-identified via ${developer.source} (click to change handle)`}
+                title={`Branch: ${targetBranch} (click to edit handle/repo)`}
               >
                 {developer.avatarUrl ? (
                   <img
@@ -403,7 +462,7 @@ export function App() {
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border border-zinc-800 bg-[#12151C] p-1.5 text-zinc-400 transition hover:border-zinc-700 hover:text-zinc-200"
+              className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-zinc-800 bg-[#12151C] p-1.5 text-zinc-400 transition hover:border-zinc-700 hover:text-zinc-200"
               aria-label="Repository and AI settings"
               title="Repository & AI Setup"
             >
@@ -419,14 +478,17 @@ export function App() {
           isQuickMode ? 'max-w-xl pb-8 pt-4' : 'max-w-3xl pb-16 pt-5 sm:pt-10'
         }`}
       >
-        <section aria-label="Quick Task Documentation">
+        <section aria-label="AI Todo Chatbox">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h1 className="text-lg font-semibold tracking-tight text-zinc-100 sm:text-2xl">
-                Quick Task Entry
+                AI Todo Chatbox
               </h1>
               <p className="mt-0.5 text-xs text-zinc-400 sm:text-sm">
-                Describe rough work — AI rephrases it into a clean issue for your approval.
+                Describe rough work — approve to push directly to branch{' '}
+                <code className="rounded bg-zinc-800/80 px-1.5 py-0.5 text-[11px] text-indigo-300">
+                  {targetBranch}
+                </code>
               </p>
             </div>
             <button
@@ -443,15 +505,15 @@ export function App() {
             </button>
           </div>
 
-          {/* Clear 3-step visual workflow bar */}
+          {/* 3-step visual workflow bar */}
           <div className="mb-3.5 grid grid-cols-3 gap-1.5 rounded-xl border border-zinc-800/80 bg-[#10131A] p-1.5 text-[11px]">
             {[
-              { step: 1, label: '1. Write rough note' },
+              { step: 1, label: '1. Talk to AI' },
               { step: 2, label: '2. Rephrase & edit' },
-              { step: 3, label: '3. Confirm & Add' },
+              { step: 3, label: '3. Push to branch' },
             ].map((item) => {
               const isCurrent = activeStep === item.step;
-              const isDone = activeStep > item.step || (item.step === 3 && Boolean(lastCreated));
+              const isDone = activeStep > item.step || (item.step === 3 && Boolean(lastPushed));
               return (
                 <div
                   key={item.step}
@@ -469,34 +531,33 @@ export function App() {
             })}
           </div>
 
-          {lastCreated && (
+          {lastPushed && (
             <div
               role="status"
-              className="mb-3.5 flex items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-sm text-emerald-200"
+              className="mb-3.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-sm text-emerald-200"
             >
               <div className="flex min-w-0 items-center gap-2">
                 <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
                 <span className="truncate">
-                  Added <strong className="font-semibold">#{lastCreated.number}</strong>:{' '}
-                  {lastCreated.title}
+                  Pushed to <strong>{lastPushed.task.branch}</strong>: {lastPushed.task.title}
                 </span>
               </div>
-              {lastCreated.mode === 'github' ? (
-                <a
-                  href={lastCreated.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-500/20 px-2.5 py-1 text-xs font-medium text-emerald-200 transition hover:bg-emerald-500/30"
-                >
-                  View <ExternalLink className="h-3 w-3" />
-                </a>
-              ) : (
-                <span className="shrink-0 text-xs text-emerald-300/80">Demo Repo</span>
-              )}
+              <div className="flex items-center gap-2">
+                {lastPushed.prUrl && (
+                  <a
+                    href={lastPushed.prUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-500/20 px-2.5 py-1 text-xs font-medium text-emerald-200 transition hover:bg-emerald-500/30"
+                  >
+                    Open PR <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
+              </div>
             </div>
           )}
 
-          {/* Unified Single-Card Instant Capture + Live Editable Preview */}
+          {/* Unified AI Chatbox + Editable Preview */}
           <div className="rounded-2xl border border-zinc-800 bg-[#12151C] p-3.5 shadow-xl shadow-black/30 sm:p-5">
             <div className="relative">
               <textarea
@@ -505,11 +566,11 @@ export function App() {
                 value={rawInput}
                 onChange={(e) => {
                   setRawInput(e.target.value);
-                  if (lastCreated) setLastCreated(null);
+                  if (lastPushed) setLastPushed(null);
                   if (error) setError('');
                 }}
                 onKeyDown={handleShortcutKeyDown}
-                placeholder="Describe what you worked on, paste an error log, or tap mic..."
+                placeholder="Tell the AI what you need to do (e.g. 'fix login crash when user clicks submit without email')..."
                 aria-label="Rough task description"
                 className={`w-full resize-none rounded-xl border border-zinc-800/80 bg-[#0B0D11] px-3.5 py-3 text-base leading-relaxed text-zinc-100 placeholder-zinc-600 focus:border-indigo-500/70 focus:outline-none sm:text-[15px] ${
                   speechSupported ? 'pr-12' : ''
@@ -524,7 +585,7 @@ export function App() {
                   title={listening ? 'Stop listening' : 'Speak rough task'}
                   className={`absolute right-2.5 top-2.5 flex h-9 w-9 items-center justify-center rounded-lg border transition ${
                     listening
-                      ? 'border-red-500/50 bg-red-500/20 text-red-300 animate-pulse'
+                      ? 'animate-pulse border-red-500/50 bg-red-500/20 text-red-300'
                       : 'border-zinc-800 bg-zinc-900/90 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
                   }`}
                 >
@@ -535,10 +596,10 @@ export function App() {
 
             {!hasDraft ? (
               <div className="mt-2.5 flex items-center justify-between text-xs text-zinc-500">
-                <span>Type or speak — preview generates instantly</span>
+                <span>Type or speak — AI formats it for branch {targetBranch}</span>
                 <span className="hidden sm:inline">
                   <kbd className="rounded bg-zinc-800 px-1.5 py-0.5 text-[11px] text-zinc-300">Ctrl</kbd> +{' '}
-                  <kbd className="rounded bg-zinc-800 px-1.5 py-0.5 text-[11px] text-zinc-300">Enter</kbd> to add
+                  <kbd className="rounded bg-zinc-800 px-1.5 py-0.5 text-[11px] text-zinc-300">Enter</kbd> to push
                 </span>
               </div>
             ) : (
@@ -549,13 +610,13 @@ export function App() {
                       {refining ? (
                         <>
                           <Loader2 className="h-3 w-3 animate-spin" />
-                          Refining with {settings.aiProvider}...
+                          Rephrasing...
                         </>
                       ) : (
                         <>
                           <Sparkles className="h-3 w-3" />
                           {refinedMeta?.provider === 'local'
-                            ? 'Instant AI Draft'
+                            ? 'AI Draft Ready'
                             : `Refined via ${refinedMeta?.provider || settings.aiProvider}`}
                         </>
                       )}
@@ -568,7 +629,7 @@ export function App() {
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
-                      onClick={() => void handleRegenerate()}
+                      onClick={() => void handleRephrase()}
                       disabled={refining || submitting}
                       className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900/80 px-2.5 py-1 text-xs font-medium text-zinc-200 transition hover:border-indigo-500/50 hover:text-white disabled:opacity-50"
                     >
@@ -587,15 +648,15 @@ export function App() {
                   </div>
                 </div>
 
-                {similarIssues.length > 0 && (
+                {duplicateWarnings.length > 0 && (
                   <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
                     <span>
-                      Similar open issue:{' '}
-                      {similarIssues.map((s, idx) => (
-                        <span key={s.number}>
-                          {idx > 0 ? ', ' : ''}
-                          <strong>#{s.number}</strong> {s.title}
+                      Possible duplicate:{' '}
+                      {duplicateWarnings.map((d, idx) => (
+                        <span key={`${d.branch}-${d.title}`}>
+                          {idx > 0 ? '; ' : ''}
+                          <strong>{d.title}</strong> ({d.branch})
                         </span>
                       ))}
                     </span>
@@ -607,7 +668,7 @@ export function App() {
                     htmlFor="task-title-input"
                     className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-500"
                   >
-                    Issue Title (Editable)
+                    Todo Title (Editable)
                   </label>
                   <input
                     id="task-title-input"
@@ -627,7 +688,7 @@ export function App() {
                     htmlFor="task-description-input"
                     className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-500"
                   >
-                    Issue Description (Editable Markdown)
+                    Todo Details (Editable Markdown)
                   </label>
                   <textarea
                     id="task-description-input"
@@ -642,6 +703,32 @@ export function App() {
                   />
                 </div>
 
+                {/* Conversational follow-up bar */}
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={followUpInput}
+                    onChange={(e) => setFollowUpInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleFollowUpChat();
+                      }
+                    }}
+                    placeholder="Ask AI to adjust (e.g. 'make shorter', 'mention /api/auth')..."
+                    className="flex-1 rounded-xl border border-zinc-800 bg-[#0B0D11] px-3 py-2 text-base text-zinc-200 placeholder-zinc-600 focus:border-indigo-500/60 focus:outline-none sm:text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleFollowUpChat()}
+                    disabled={!followUpInput.trim() || refining}
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-indigo-500/50 disabled:opacity-45"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Adjust</span>
+                  </button>
+                </div>
+
                 {error && (
                   <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
                     {error}
@@ -652,11 +739,9 @@ export function App() {
                   <div className="text-center text-xs text-zinc-500 sm:text-left">
                     {settings.mode === 'github' ? (
                       <span>
-                        Creates GitHub Issue in{' '}
-                        <strong className="font-medium text-emerald-300">
-                          {settings.repository}
-                        </strong>{' '}
-                        as <span className="text-zinc-300">@{developer?.username || 'developer'}</span>
+                        Pushes to{' '}
+                        <strong className="font-medium text-emerald-300">{targetBranch}</strong> on{' '}
+                        <span className="text-zinc-300">{settings.repository}</span>
                       </span>
                     ) : (
                       <button
@@ -664,26 +749,26 @@ export function App() {
                         onClick={() => setSettingsOpen(true)}
                         className="text-amber-300/90 underline decoration-amber-500/40 underline-offset-2 transition hover:text-amber-200"
                       >
-                        Local Demo mode — click to connect GitHub Token for {settings.repository}
+                        Local Demo branch ({targetBranch}) — connect GitHub Token for {settings.repository}
                       </button>
                     )}
                   </div>
 
                   <button
                     type="button"
-                    onClick={() => void handleConfirmAndAdd()}
+                    onClick={() => void handleApproveAndPush()}
                     disabled={!draftTitle.trim() || submitting}
                     className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-zinc-950 shadow-sm shadow-emerald-500/20 transition hover:bg-emerald-400 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
                   >
                     {submitting ? (
                       <>
                         <Loader2 className="h-4 w-4 animate-spin" />
-                        Adding...
+                        Pushing...
                       </>
                     ) : (
                       <>
                         <Check className="h-4 w-4 stroke-[2.5]" />
-                        Confirm &amp; Add
+                        Approve &amp; Push
                       </>
                     )}
                   </button>
@@ -693,16 +778,16 @@ export function App() {
           </div>
         </section>
 
-        {/* Secondary Centralized Task Tracking Feed (hidden in ?quick=1 popout mode) */}
+        {/* Secondary Team Todos & Analyzer */}
         {!isQuickMode && (
           <TaskFeed
-            issues={issues}
+            tasks={tasks}
+            analysis={analysis}
             developer={developer}
-            issueState={issueState}
-            onChangeIssueState={(next) => void handleChangeIssueState(next)}
             loading={feedLoading}
             error={feedError}
             onRefresh={() => void loadWorkspace()}
+            onMergeBranch={handleMergeBranch}
           />
         )}
       </main>

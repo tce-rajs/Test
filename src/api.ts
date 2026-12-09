@@ -1,10 +1,12 @@
 import type {
   AppSettings,
   DeveloperIdentity,
+  PushTaskResult,
   RefinedTask,
   SettingsUpdatePayload,
   SimilarIssueCandidate,
-  TaskIssue,
+  TaskDocument,
+  TeamAnalysisReport,
 } from './types';
 
 const LOCAL_HANDLE_KEY = 'tasksnap.developerHandle';
@@ -50,6 +52,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 
 export function fetchIdentityAndSettings(): Promise<{
   developer: DeveloperIdentity;
+  branch: string;
   settings: AppSettings;
 }> {
   return requestJson('/api/me');
@@ -57,6 +60,7 @@ export function fetchIdentityAndSettings(): Promise<{
 
 export function updateSettings(payload: SettingsUpdatePayload): Promise<{
   developer: DeveloperIdentity;
+  branch: string;
   settings: AppSettings;
 }> {
   return requestJson('/api/settings', {
@@ -65,35 +69,55 @@ export function updateSettings(payload: SettingsUpdatePayload): Promise<{
   });
 }
 
-export function refineTask(rawInput: string, signal?: AbortSignal): Promise<{
+export function refineTask(
+  params: {
+    rawInput: string;
+    followUp?: {
+      instruction: string;
+      currentTitle: string;
+      currentDescription: string;
+    };
+  },
+  signal?: AbortSignal,
+): Promise<{
   refined: RefinedTask;
   developer: DeveloperIdentity;
   similarIssues?: SimilarIssueCandidate[];
 }> {
   return requestJson('/api/tasks/refine', {
     method: 'POST',
-    body: JSON.stringify({ rawInput }),
+    body: JSON.stringify(params),
     signal,
   });
 }
 
-export function confirmAndCreateTask(params: {
+export function approveAndPushTask(params: {
   title: string;
   description: string;
-}): Promise<{ issue: TaskIssue }> {
+  branch?: string;
+}): Promise<PushTaskResult> {
   return requestJson('/api/tasks', {
     method: 'POST',
     body: JSON.stringify({
       title: params.title,
       description: params.description,
+      branch: params.branch,
       approved: true,
     }),
   });
 }
 
-export function fetchTasks(state: 'open' | 'closed' | 'all' = 'open'): Promise<{
-  issues: TaskIssue[];
+export function fetchTasks(status: 'open' | 'closed' | 'all' = 'all'): Promise<{
+  tasks: TaskDocument[];
+  analysis: TeamAnalysisReport;
   settings: AppSettings;
 }> {
-  return requestJson(`/api/tasks?state=${encodeURIComponent(state)}&limit=30`);
+  return requestJson(`/api/tasks?status=${encodeURIComponent(status)}`);
+}
+
+export function mergeBranch(branch: string): Promise<{ mergedFiles: number }> {
+  return requestJson('/api/branches/merge', {
+    method: 'POST',
+    body: JSON.stringify({ branch }),
+  });
 }

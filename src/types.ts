@@ -25,21 +25,52 @@ export interface RefinedTask {
   model: string;
 }
 
-export interface TaskIssue {
-  id: number | string;
-  number: number;
+export interface TaskDocument {
+  id: string;
   title: string;
-  description: string;
-  state: 'open' | 'closed';
-  url: string;
+  author: string;
+  branch: string;
+  status: 'open' | 'closed';
   createdAt: string;
-  updatedAt: string;
-  author: {
-    username: string;
-    displayName: string;
-    avatarUrl?: string;
-  };
-  labels: Array<{ name: string; color: string }>;
+  description: string;
+  filename: string;
+  source: 'main' | 'branch';
+  url?: string;
+}
+
+export interface DuplicateCluster {
+  id: string;
+  score: number;
+  tasks: Array<{
+    id: string;
+    title: string;
+    author: string;
+    branch: string;
+    source: 'main' | 'branch';
+    status: 'open' | 'closed';
+  }>;
+}
+
+export interface TeamAnalysisReport {
+  totalTasks: number;
+  openTasks: number;
+  closedTasks: number;
+  mergedCount: number;
+  unmergedBranchCount: number;
+  byAuthor: Array<{
+    author: string;
+    branch: string;
+    total: number;
+    open: number;
+    pendingMerge: number;
+  }>;
+  duplicateClusters: DuplicateCluster[];
+}
+
+export interface PushTaskResult {
+  task: TaskDocument;
+  commitUrl: string;
+  prUrl?: string;
   mode: 'github' | 'demo';
 }
 

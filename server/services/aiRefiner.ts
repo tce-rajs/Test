@@ -204,19 +204,45 @@ export async function refineTaskInput(
   cfg: ResolvedConfig,
   fetchFn: typeof fetch = fetch,
   context?: TaskContext,
+  followUp?: { instruction: string; currentTitle: string; currentDescription: string },
 ): Promise<RefinedTask> {
-  if (!rawInput.trim()) {
+  if (!rawInput.trim() && !followUp?.instruction?.trim()) {
     throw new Error('Task description input cannot be empty.');
   }
 
+  const combinedInput = followUp?.instruction?.trim()
+    ? `Original rough note: ${rawInput.trim()}\nCurrent title: ${followUp.currentTitle}\nCurrent description:\n${followUp.currentDescription}\n\nDeveloper follow-up request: ${followUp.instruction.trim()}`
+    : rawInput;
+
   if (cfg.aiProvider === 'gemini' && cfg.geminiApiKey) {
-    return refineWithGemini(rawInput, developer, cfg, fetchFn, context);
+    return refineWithGemini(combinedInput, developer, cfg, fetchFn, context);
   }
   if (cfg.aiProvider === 'openai' && cfg.openaiApiKey) {
-    return refineWithOpenAI(rawInput, developer, cfg, fetchFn, context);
+    return refineWithOpenAI(combinedInput, developer, cfg, fetchFn, context);
   }
   if (cfg.aiProvider === 'anthropic' && cfg.anthropicApiKey) {
-    return refineWithAnthropic(rawInput, developer, cfg, fetchFn, context);
+    return refineWithAnthropic(combinedInput, developer, cfg, fetchFn, context);
+  }
+
+  if (followUp?.instruction?.trim()) {
+    const instr = followUp.instruction.trim();
+    const lower = instr.toLowerCase();
+    if (/\b(shorter|concise|brief|short)\b/.test(lower)) {
+      const compactTitle = normalizeTaskTitle(followUp.currentTitle.split(/\s+when\s+/i)[0], rawInput);
+      const summaryLine = followUp.currentDescription
+        .split('\n')
+        .find((l) => l.trim() && !l.startsWith('#')) || '';
+      return {
+        title: compactTitle,
+        description: `### Summary\n${summaryLine}\n\n### Acceptance Criteria\n- [ ] Verified and ready`,
+        suggestedLabels: suggestLabels(rawInput),
+        provider: 'local',
+        model: 'built-in-refiner',
+      };
+    }
+
+    const updated = refineLocally(`${rawInput.trim()}. ${instr}`, context);
+    return updated;
   }
 
   return refineLocally(rawInput, context);
