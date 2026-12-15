@@ -27,6 +27,7 @@ import {
   Terminal,
   Trash2,
   UserPlus,
+  Users,
   X,
 } from "lucide-react";
 import { GroupThread } from "@/components/GroupThread";
@@ -121,8 +122,10 @@ export function WorkspaceApp({
     storedMemberId !== "__ssr__" &&
     (!storedMemberId || !members.some((m) => m.id === storedMemberId));
   const [filterMode, setFilterMode] = useState<FilterMode>("all");
+  const [assigneeFilter, setAssigneeFilter] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [showDone, setShowDone] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [mobileThreadOpen, setMobileThreadOpen] = useState(false);
   const [chatMinimized, setChatMinimized] = useState(false);
   const [chatFloating, setChatFloating] = useState(false);
@@ -181,6 +184,7 @@ export function WorkspaceApp({
         setShowSettings(false);
         setEditingGroupName(false);
         setShowNewMember(false);
+        setMobileSidebarOpen(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -278,6 +282,7 @@ export function WorkspaceApp({
       : tasks;
 
     const byFilter = base.filter((t) => {
+      if (assigneeFilter && t.assigneeId !== assigneeFilter) return false;
       if (filterMode === "major") return t.isMajor;
       if (filterMode === "bugs")
         return t.kind === "bug" || t.kind === "hotfix";
@@ -308,6 +313,7 @@ export function WorkspaceApp({
   }, [
     tasks,
     currentGroup,
+    assigneeFilter,
     filterMode,
     activeMember.id,
     searchQuery,
@@ -1095,279 +1101,339 @@ export function WorkspaceApp({
     }
   };
 
-  return (
-    <div className="flex h-screen w-full overflow-hidden bg-zinc-50 text-zinc-900">
-      {/* Left Minimal Sidebar */}
-      <aside className="hidden w-60 shrink-0 flex-col justify-between border-r border-zinc-200/80 bg-white p-3.5 md:flex">
-        <div className="space-y-5">
-          {/* Brand */}
-          <div className="flex items-center justify-between px-1.5">
-            <div className="flex items-center gap-2">
-              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-zinc-900 text-white">
-                <Terminal className="h-4 w-4" />
-              </div>
-              <div>
-                <h1 className="text-sm font-semibold tracking-tight text-zinc-900">
-                  DevBoard
-                </h1>
-                <p className="text-[10px] text-zinc-400">
-                  Engineering tasks &amp; @ai standup
-                </p>
-              </div>
+  const sidebarContent = (
+    <div className="flex h-full flex-col justify-between">
+      <div className="space-y-5 overflow-y-auto pr-0.5">
+        {/* Brand */}
+        <div className="flex items-center justify-between px-1.5">
+          <div className="flex items-center gap-2">
+            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-zinc-900 text-white">
+              <Terminal className="h-4 w-4" />
             </div>
-          </div>
-
-          {/* Views */}
-          <div className="space-y-1">
-            <p className="px-2 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-              Board Views
-            </p>
-            {(
-              [
-                { id: "all", label: "All Open", count: filterCounts.all },
-                { id: "major", label: "P0 / Major", count: filterCounts.major },
-                { id: "bugs", label: "Bugs & Hotfixes", count: filterCounts.bugs },
-                { id: "blocked", label: "Blocked", count: filterCounts.blocked },
-                { id: "mine", label: "My Tasks", count: filterCounts.mine },
-              ] as const
-            ).map((view) => {
-              const active = filterMode === view.id;
-              return (
-                <button
-                  key={view.id}
-                  type="button"
-                  onClick={() => setFilterMode(view.id)}
-                  className={cn(
-                    "flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
-                    active
-                      ? view.id === "major"
-                        ? "bg-amber-50 text-amber-900"
-                        : "bg-zinc-900 text-white"
-                      : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
-                  )}
-                >
-                  <span className="flex items-center gap-2">
-                    {view.id === "major" && (
-                      <Flag
-                        className={cn(
-                          "h-3 w-3",
-                          active ? "text-amber-600" : "text-zinc-400"
-                        )}
-                      />
-                    )}
-                    {view.label}
-                  </span>
-                  {view.count > 0 && (
-                    <span
-                      className={cn(
-                        "rounded-full px-1.5 py-0.5 text-[10px] font-semibold",
-                        active
-                          ? view.id === "major"
-                            ? "bg-amber-200/80 text-amber-900"
-                            : "bg-white/20 text-white"
-                          : "bg-zinc-100 text-zinc-600"
-                      )}
-                    >
-                      {view.count}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Single Team Members & Admin User Control */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between px-2">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                Team ({currentGroupMembers.length})
+            <div>
+              <h1 className="text-sm font-semibold tracking-tight text-zinc-900">
+                DevBoard
+              </h1>
+              <p className="text-[10px] text-zinc-400">
+                Single-team engineering hub
               </p>
-              {activeMember.isAdmin && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMemberError(null);
-                    setShowNewMember((v) => !v);
-                  }}
-                  title="Admin: Add new user"
-                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-indigo-600 hover:bg-indigo-50 cursor-pointer"
-                >
-                  <UserPlus className="h-3 w-3" />
-                  Add User
-                </button>
-              )}
             </div>
+          </div>
+          {mobileSidebarOpen && (
+            <button
+              type="button"
+              onClick={() => setMobileSidebarOpen(false)}
+              aria-label="Close sidebar"
+              className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-100 md:hidden cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
 
-            {activeMember.isAdmin && showNewMember && (
-              <form
-                onSubmit={handleCreateMember}
-                className="space-y-1.5 rounded-lg border border-indigo-200/80 bg-indigo-50/30 p-2"
-              >
-                <input
-                  type="text"
-                  autoFocus
-                  value={newMemberName}
-                  onChange={(e) => setNewMemberName(e.target.value)}
-                  placeholder="Full name..."
-                  className="w-full rounded border border-zinc-200 bg-white px-2 py-1 text-xs focus:border-zinc-400 focus:outline-none"
-                />
-                <input
-                  type="text"
-                  value={newMemberEmail}
-                  onChange={(e) => setNewMemberEmail(e.target.value)}
-                  placeholder="Gmail or ID (optional)"
-                  className="w-full rounded border border-zinc-200 bg-white px-2 py-1 text-xs focus:border-zinc-400 focus:outline-none"
-                />
-                <input
-                  type="text"
-                  value={newMemberRole}
-                  onChange={(e) => setNewMemberRole(e.target.value)}
-                  placeholder="Role (e.g. Backend, QA)"
-                  className="w-full rounded border border-zinc-200 bg-white px-2 py-1 text-xs focus:border-zinc-400 focus:outline-none"
-                />
-                {memberError && (
-                  <p className="text-[11px] text-rose-600">{memberError}</p>
+        {/* Views */}
+        <div className="space-y-1">
+          <p className="px-2 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+            Board Views
+          </p>
+          {(
+            [
+              { id: "all", label: "All Open", count: filterCounts.all },
+              { id: "major", label: "P0 / Major", count: filterCounts.major },
+              { id: "bugs", label: "Bugs & Hotfixes", count: filterCounts.bugs },
+              { id: "blocked", label: "Blocked", count: filterCounts.blocked },
+              { id: "mine", label: "My Tasks", count: filterCounts.mine },
+            ] as const
+          ).map((view) => {
+            const active = filterMode === view.id && !assigneeFilter;
+            return (
+              <button
+                key={view.id}
+                type="button"
+                onClick={() => {
+                  setFilterMode(view.id);
+                  setAssigneeFilter(null);
+                  setMobileSidebarOpen(false);
+                }}
+                className={cn(
+                  "flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+                  active
+                    ? view.id === "major"
+                      ? "bg-amber-50 text-amber-900"
+                      : "bg-zinc-900 text-white"
+                    : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
                 )}
-                <div className="flex justify-end gap-1">
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    onClick={() => {
-                      setShowNewMember(false);
-                      setMemberError(null);
-                    }}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    type="submit"
-                    size="xs"
-                    disabled={!newMemberName.trim()}
-                  >
-                    Add User
-                  </Button>
-                </div>
-              </form>
-            )}
-
-            <div className="max-h-52 space-y-1 overflow-y-auto pr-0.5">
-              {members.map((m) => {
-                const mc = getMemberColorClasses(m.color);
-                const isSelf = m.id === activeMember.id;
-                return (
-                  <div
-                    key={m.id}
+              >
+                <span className="flex items-center gap-2">
+                  {view.id === "major" && (
+                    <Flag
+                      className={cn(
+                        "h-3 w-3",
+                        active ? "text-amber-600" : "text-zinc-400"
+                      )}
+                    />
+                  )}
+                  {view.label}
+                </span>
+                {view.count > 0 && (
+                  <span
                     className={cn(
-                      "group flex items-center justify-between gap-1.5 rounded-lg px-2 py-1 text-xs",
-                      isSelf ? "bg-zinc-100/90 font-medium" : "text-zinc-600"
+                      "rounded-full px-1.5 py-0.5 text-[10px] font-semibold",
+                      active
+                        ? view.id === "major"
+                          ? "bg-amber-200/80 text-amber-900"
+                          : "bg-white/20 text-white"
+                        : "bg-zinc-100 text-zinc-600"
                     )}
                   >
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <span
-                        className={cn("h-2 w-2 shrink-0 rounded-full", mc.dot)}
-                      />
-                      <span className="truncate text-zinc-800">{m.name}</span>
-                      {m.isAdmin ? (
-                        <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-indigo-100 px-1 py-0.2 text-[9px] font-semibold text-indigo-700">
-                          <Shield className="h-2.5 w-2.5" />
-                          Admin
-                        </span>
-                      ) : (
-                        <span className="truncate text-[10px] text-zinc-400">
-                          {m.role}
-                        </span>
-                      )}
-                    </div>
+                    {view.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Single Team Members & Admin User Control */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between px-2">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+              Team ({currentGroupMembers.length})
+            </p>
+            {activeMember.isAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMemberError(null);
+                  setShowNewMember((v) => !v);
+                }}
+                title="Admin: Add new user"
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-indigo-600 hover:bg-indigo-50 cursor-pointer"
+              >
+                <UserPlus className="h-3 w-3" />
+                Add User
+              </button>
+            )}
+          </div>
+
+          {activeMember.isAdmin && showNewMember && (
+            <form
+              onSubmit={handleCreateMember}
+              className="space-y-1.5 rounded-lg border border-indigo-200/80 bg-indigo-50/30 p-2"
+            >
+              <input
+                type="text"
+                autoFocus
+                value={newMemberName}
+                onChange={(e) => setNewMemberName(e.target.value)}
+                placeholder="Full name..."
+                className="w-full rounded border border-zinc-200 bg-white px-2 py-1 text-xs focus:border-zinc-400 focus:outline-none"
+              />
+              <input
+                type="text"
+                value={newMemberEmail}
+                onChange={(e) => setNewMemberEmail(e.target.value)}
+                placeholder="Gmail or ID (optional)"
+                className="w-full rounded border border-zinc-200 bg-white px-2 py-1 text-xs focus:border-zinc-400 focus:outline-none"
+              />
+              <input
+                type="text"
+                value={newMemberRole}
+                onChange={(e) => setNewMemberRole(e.target.value)}
+                placeholder="Role (e.g. Backend, QA)"
+                className="w-full rounded border border-zinc-200 bg-white px-2 py-1 text-xs focus:border-zinc-400 focus:outline-none"
+              />
+              {memberError && (
+                <p className="text-[11px] text-rose-600">{memberError}</p>
+              )}
+              <div className="flex justify-end gap-1">
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => {
+                    setShowNewMember(false);
+                    setMemberError(null);
+                  }}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  size="xs"
+                  disabled={!newMemberName.trim()}
+                >
+                  Add User
+                </Button>
+              </div>
+            </form>
+          )}
+
+          <div className="max-h-56 space-y-0.5 overflow-y-auto pr-0.5">
+            {members.map((m) => {
+              const mc = getMemberColorClasses(m.color);
+              const isSelectedOwner = assigneeFilter === m.id;
+              const openCount = tasks.filter(
+                (t) =>
+                  t.groupId === currentGroup?.id &&
+                  t.status !== "done" &&
+                  t.assigneeId === m.id
+              ).length;
+              return (
+                <div
+                  key={m.id}
+                  className={cn(
+                    "group flex items-center justify-between gap-1 rounded-lg px-2 py-1 text-xs transition-colors",
+                    isSelectedOwner
+                      ? "bg-indigo-50 text-indigo-900 font-medium"
+                      : "text-zinc-600 hover:bg-zinc-100/80"
+                  )}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAssigneeFilter((prev) =>
+                        prev === m.id ? null : m.id
+                      );
+                      setMobileSidebarOpen(false);
+                    }}
+                    title={`Filter tasks assigned to ${m.name}`}
+                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
+                  >
+                    <span
+                      className={cn("h-2 w-2 shrink-0 rounded-full", mc.dot)}
+                    />
+                    <span className="truncate text-zinc-800">{m.name}</span>
+                    {m.isAdmin ? (
+                      <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-indigo-100 px-1 py-0.2 text-[9px] font-semibold text-indigo-700">
+                        <Shield className="h-2.5 w-2.5" />
+                        Admin
+                      </span>
+                    ) : (
+                      <span className="truncate text-[10px] text-zinc-400">
+                        {m.role}
+                      </span>
+                    )}
+                  </button>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {openCount > 0 && (
+                      <span className="rounded bg-zinc-100 px-1 py-0.2 text-[10px] font-medium text-zinc-500">
+                        {openCount}
+                      </span>
+                    )}
                     {activeMember.isAdmin && !m.isAdmin && (
                       <button
                         type="button"
                         onClick={() => void handleDeleteMember(m.id)}
                         title={`Remove ${m.name}`}
                         aria-label={`Remove ${m.name}`}
-                        className="hidden shrink-0 rounded p-0.5 text-zinc-400 hover:bg-rose-50 hover:text-rose-600 group-hover:inline-flex cursor-pointer"
+                        className="hidden rounded p-0.5 text-zinc-400 hover:bg-rose-50 hover:text-rose-600 group-hover:inline-flex cursor-pointer"
                       >
                         <Trash2 className="h-3 w-3" />
                       </button>
                     )}
                   </div>
-                );
-              })}
-            </div>
-
-            {!activeMember.isAdmin && (
-              <p className="px-2 text-[10px] text-zinc-400">
-                Only the Admin can add or remove users.
-              </p>
-            )}
-          </div>
-        </div>
-
-        {/* Bottom: Active Person & AI Mode */}
-        <div className="space-y-2 border-t border-zinc-200/80 pt-3">
-          <div className="flex items-center justify-between px-1">
-            <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-              Signed in as
-              {activeMember.isAdmin && (
-                <span className="rounded bg-indigo-100 px-1 py-0.2 text-[9px] text-indigo-700">
-                  Admin
-                </span>
-              )}
-            </span>
-            <button
-              type="button"
-              onClick={handleSwitchUser}
-              title="Switch user"
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 cursor-pointer"
-            >
-              <LogOut className="h-3 w-3" />
-              Switch
-            </button>
+                </div>
+              );
+            })}
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <span
-              className={cn(
-                "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[10px] font-semibold",
-                getMemberColorClasses(activeMember.color).avatar
-              )}
-            >
-              {activeMember.initials}
-            </span>
-            <select
-              aria-label="Acting as member"
-              value={activeMember?.id ?? ""}
-              onChange={(e) => selectActiveMember(e.target.value)}
-              className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1.5 text-xs font-medium text-zinc-800 focus:border-zinc-400 focus:outline-none cursor-pointer"
-            >
-              {members.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name} ({m.isAdmin ? "Admin" : m.role})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {currentGroup && (
-            <button
-              type="button"
-              onClick={() => {
-                setSettingsFeedback(null);
-                setShowSettings(true);
-              }}
-              className="flex w-full items-center justify-between rounded-lg border border-zinc-200/80 bg-white px-2.5 py-1.5 text-xs text-zinc-600 transition hover:bg-zinc-50 cursor-pointer"
-            >
-              <span className="flex min-w-0 items-center gap-1.5">
-                <Sparkles className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
-                <span className="truncate">{currentGroup.name} AI</span>
-              </span>
-              <Badge variant={isCurrentGroupAiConfigured ? "ai" : "muted"}>
-                {isCurrentGroupAiConfigured ? "Gemini" : "Instant"}
-              </Badge>
-            </button>
+          {!activeMember.isAdmin && (
+            <p className="px-2 text-[10px] text-zinc-400">
+              Only the Admin can add or remove users.
+            </p>
           )}
         </div>
+      </div>
+
+      {/* Bottom: Active Person & AI Mode */}
+      <div className="space-y-2 border-t border-zinc-200/80 pt-3">
+        <div className="flex items-center justify-between px-1">
+          <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+            Signed in as
+            {activeMember.isAdmin && (
+              <span className="rounded bg-indigo-100 px-1 py-0.2 text-[9px] text-indigo-700">
+                Admin
+              </span>
+            )}
+          </span>
+          <button
+            type="button"
+            onClick={handleSwitchUser}
+            title="Switch user"
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 cursor-pointer"
+          >
+            <LogOut className="h-3 w-3" />
+            Switch
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <span
+            className={cn(
+              "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[10px] font-semibold",
+              getMemberColorClasses(activeMember.color).avatar
+            )}
+          >
+            {activeMember.initials}
+          </span>
+          <select
+            aria-label="Acting as member"
+            value={activeMember?.id ?? ""}
+            onChange={(e) => selectActiveMember(e.target.value)}
+            className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1.5 text-xs font-medium text-zinc-800 focus:border-zinc-400 focus:outline-none cursor-pointer"
+          >
+            {members.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name} ({m.isAdmin ? "Admin" : m.role})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {currentGroup && (
+          <button
+            type="button"
+            onClick={() => {
+              setSettingsFeedback(null);
+              setShowSettings(true);
+            }}
+            className="flex w-full items-center justify-between rounded-lg border border-zinc-200/80 bg-white px-2.5 py-1.5 text-xs text-zinc-600 transition hover:bg-zinc-50 cursor-pointer"
+          >
+            <span className="flex min-w-0 items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
+              <span className="truncate">{currentGroup.name} AI</span>
+            </span>
+            <Badge variant={isCurrentGroupAiConfigured ? "ai" : "muted"}>
+              {isCurrentGroupAiConfigured ? "Gemini" : "Instant"}
+            </Badge>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex h-screen w-full overflow-hidden bg-zinc-50 text-zinc-900">
+      {/* Left Minimal Sidebar */}
+      <aside className="hidden w-64 shrink-0 flex-col border-r border-zinc-200/80 bg-white p-3.5 md:flex">
+        {sidebarContent}
       </aside>
+
+      {/* Mobile Sidebar Drawer */}
+      {mobileSidebarOpen && (
+        <div className="fixed inset-0 z-40 flex bg-black/25 md:hidden">
+          <div className="h-full w-72 max-w-[85vw] bg-white p-3.5 shadow-xl">
+            {sidebarContent}
+          </div>
+          <button
+            type="button"
+            aria-label="Close backdrop"
+            onClick={() => setMobileSidebarOpen(false)}
+            className="flex-1"
+          />
+        </div>
+      )}
 
       {/* Center Main Workspace */}
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -1427,8 +1493,12 @@ export function WorkspaceApp({
                     )}
                   </>
                 )}
-                <span className="text-xs text-zinc-400">
-                  {openTasks.length} open
+                <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-600">
+                  {filterCounts.all} open
+                  {filterCounts.major > 0 ? ` · ${filterCounts.major} P0` : ""}
+                  {filterCounts.blocked > 0
+                    ? ` · ${filterCounts.blocked} blocked`
+                    : ""}
                 </span>
               </div>
               <p className="text-xs text-zinc-500">
@@ -1446,9 +1516,20 @@ export function WorkspaceApp({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Filter tasks, branches..."
-                className="h-7.5 w-40 rounded-lg border border-zinc-200 bg-zinc-50 pl-7 pr-2.5 text-xs text-zinc-800 placeholder:text-zinc-400 focus:border-zinc-400 focus:bg-white focus:outline-none"
+                className="h-7.5 w-44 rounded-lg border border-zinc-200 bg-zinc-50 pl-7 pr-2.5 text-xs text-zinc-800 placeholder:text-zinc-400 focus:border-zinc-400 focus:bg-white focus:outline-none"
               />
             </div>
+
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setMobileSidebarOpen(true)}
+              className="md:hidden"
+            >
+              <Users className="h-3.5 w-3.5 text-zinc-600" />
+              Team
+            </Button>
 
             <Button
               type="button"
@@ -1458,7 +1539,7 @@ export function WorkspaceApp({
               className="lg:hidden"
             >
               <MessageSquare className="h-3.5 w-3.5 text-indigo-600" />
-              Group @ai
+              @ai
             </Button>
           </div>
         </header>
@@ -1478,9 +1559,12 @@ export function WorkspaceApp({
                   type="text"
                   value={quickInput}
                   onChange={(e) => setQuickInput(e.target.value)}
-                  placeholder='Add dev task... e.g. "Fix webhook 500 !bug !p0 branch:fix/webhook" (press /)'
+                  placeholder='Add dev task... e.g. "Fix webhook 500 !bug !p0 branch:fix/webhook"'
                   className="h-8 min-w-0 flex-1 bg-transparent text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none"
                 />
+                <kbd className="hidden rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 sm:inline">
+                  /
+                </kbd>
                 <Button
                   type="submit"
                   size="sm"
@@ -1612,9 +1696,14 @@ export function WorkspaceApp({
               onAskAiAboutTask={handleAskAiAboutTask}
             />
 
-            {/* Filter Chips */}
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5">
+            {/* Active Owner Filter Pill + Mobile Filter Chips */}
+            <div
+              className={cn(
+                "flex flex-wrap items-center justify-between gap-2",
+                !assigneeFilter && "md:hidden"
+              )}
+            >
+              <div className="flex flex-wrap items-center gap-1.5 md:hidden">
                 {(
                   [
                     { id: "all", label: "All Open" },
@@ -1627,10 +1716,13 @@ export function WorkspaceApp({
                   <button
                     key={tab.id}
                     type="button"
-                    onClick={() => setFilterMode(tab.id)}
+                    onClick={() => {
+                      setFilterMode(tab.id);
+                      setAssigneeFilter(null);
+                    }}
                     className={cn(
                       "rounded-full px-3 py-1 text-xs font-medium transition-colors cursor-pointer",
-                      filterMode === tab.id
+                      filterMode === tab.id && !assigneeFilter
                         ? "bg-zinc-900 text-white"
                         : "border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100"
                     )}
@@ -1639,6 +1731,21 @@ export function WorkspaceApp({
                   </button>
                 ))}
               </div>
+
+              {assigneeFilter && (
+                <div className="flex items-center gap-2 text-xs text-zinc-600">
+                  <span>Showing tasks assigned to</span>
+                  <button
+                    type="button"
+                    onClick={() => setAssigneeFilter(null)}
+                    className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-800 hover:bg-indigo-100 cursor-pointer"
+                  >
+                    {members.find((m) => m.id === assigneeFilter)?.name ??
+                      "Selected user"}
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Open Task List */}
