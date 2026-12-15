@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { deleteTask, updateTask } from "@/lib/db";
-import type { TaskStatus } from "@/types";
+import type { TaskKind, TaskStatus } from "@/types";
 
 export async function PATCH(
   req: Request,
@@ -12,6 +12,8 @@ export async function PATCH(
       title: string;
       notes: string;
       isMajor: boolean;
+      kind: TaskKind;
+      branch: string;
       status: TaskStatus;
       assigneeId: string | null;
       dueDate: string | null;

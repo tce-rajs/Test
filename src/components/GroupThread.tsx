@@ -54,10 +54,10 @@ interface GroupThreadProps {
 }
 
 const QUICK_AI_PROMPTS = [
-  { label: "What's next?", text: "@ai what should I do next?" },
-  { label: "What's major?", text: "@ai what's major?" },
-  { label: "Any blockers?", text: "@ai any blockers?" },
-  { label: "Workload", text: "@ai workload" },
+  { label: "Release ready?", text: "@ai are we release ready?" },
+  { label: "Bugs & hotfixes", text: "@ai list open bugs and hotfixes" },
+  { label: "Dev standup", text: "@ai give a dev standup table" },
+  { label: "What's next?", text: "@ai what should I ship next?" },
 ];
 
 export function GroupThread({
@@ -583,14 +583,16 @@ export function GroupThread({
         {messages.length === 0 ? (
           <div className="rounded-xl border border-dashed border-zinc-200 bg-zinc-50/70 p-4 text-center text-xs text-zinc-500">
             <p className="font-medium text-zinc-700">
-              Clean chat for {group.name}
+              Dev thread for {group.name}
             </p>
             <p className="mt-1 leading-relaxed">
-              Chat with teammates using{" "}
+              Coordinate with teammates using{" "}
               <strong className="font-medium text-zinc-700">Team Chat</strong>,
               or keep{" "}
               <strong className="font-medium text-indigo-700">@ai ON</strong>{" "}
-              to ask questions and manage tasks inline.
+              for release readiness, bug triage, standup tables, and{" "}
+              <code className="font-mono">!bug</code> /{" "}
+              <code className="font-mono">branch:</code> capture.
             </p>
           </div>
         ) : (

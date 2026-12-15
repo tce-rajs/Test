@@ -8,6 +8,7 @@ import type {
   Member,
   MessageMeta,
   Task,
+  TaskKind,
   TaskStatus,
   WorkspaceSnapshot,
 } from "@/types";
@@ -60,6 +61,8 @@ function initSchema(db: DatabaseSync): void {
       title TEXT NOT NULL,
       notes TEXT NOT NULL DEFAULT '',
       is_major INTEGER NOT NULL DEFAULT 0,
+      kind TEXT NOT NULL DEFAULT 'feature',
+      branch TEXT NOT NULL DEFAULT '',
       status TEXT NOT NULL DEFAULT 'todo',
       assignee_id TEXT,
       created_by_id TEXT,
@@ -121,6 +124,16 @@ function initSchema(db: DatabaseSync): void {
     .all() as Array<{ name: string }>;
   if (!memberCols.some((c) => c.name === "email")) {
     db.exec("ALTER TABLE members ADD COLUMN email TEXT");
+  }
+
+  const taskCols = db
+    .prepare("PRAGMA table_info(tasks)")
+    .all() as Array<{ name: string }>;
+  if (!taskCols.some((c) => c.name === "kind")) {
+    db.exec("ALTER TABLE tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'feature'");
+  }
+  if (!taskCols.some((c) => c.name === "branch")) {
+    db.exec("ALTER TABLE tasks ADD COLUMN branch TEXT NOT NULL DEFAULT ''");
   }
 }
 
@@ -228,6 +241,8 @@ function mapTask(row: Record<string, unknown>): Task {
     title: String(row.title),
     notes: String(row.notes ?? ""),
     isMajor: Boolean(row.is_major),
+    kind: (row.kind ? String(row.kind) : "feature") as TaskKind,
+    branch: String(row.branch ?? ""),
     status: String(row.status) as TaskStatus,
     assigneeId: row.assignee_id ? String(row.assignee_id) : null,
     createdById: row.created_by_id ? String(row.created_by_id) : null,
@@ -397,6 +412,8 @@ export function createTask(input: {
   title: string;
   notes?: string;
   isMajor?: boolean;
+  kind?: TaskKind;
+  branch?: string;
   status?: TaskStatus;
   assigneeId?: string | null;
   createdById?: string | null;
@@ -416,14 +433,16 @@ export function createTask(input: {
 
   db.prepare(`
     INSERT INTO tasks (
-      id, group_id, title, notes, is_major, status, assignee_id, created_by_id, due_date, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      id, group_id, title, notes, is_major, kind, branch, status, assignee_id, created_by_id, due_date, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
     input.groupId,
     input.title.trim(),
     (input.notes ?? "").trim(),
     input.isMajor ? 1 : 0,
+    input.kind ?? "feature",
+    (input.branch ?? "").trim(),
     input.status ?? "todo",
     assigneeId,
     createdById,
@@ -444,6 +463,8 @@ export function updateTask(
     title: string;
     notes: string;
     isMajor: boolean;
+    kind: TaskKind;
+    branch: string;
     status: TaskStatus;
     assigneeId: string | null;
     dueDate: string | null;
@@ -467,12 +488,14 @@ export function updateTask(
 
   db.prepare(`
     UPDATE tasks
-    SET title = ?, notes = ?, is_major = ?, status = ?, assignee_id = ?, due_date = ?, group_id = ?, updated_at = ?
+    SET title = ?, notes = ?, is_major = ?, kind = ?, branch = ?, status = ?, assignee_id = ?, due_date = ?, group_id = ?, updated_at = ?
     WHERE id = ?
   `).run(
     patch.title !== undefined ? patch.title.trim() : current.title,
     patch.notes !== undefined ? patch.notes.trim() : current.notes,
     patch.isMajor !== undefined ? (patch.isMajor ? 1 : 0) : current.isMajor ? 1 : 0,
+    patch.kind !== undefined ? patch.kind : current.kind,
+    patch.branch !== undefined ? patch.branch.trim() : current.branch,
     patch.status !== undefined ? patch.status : current.status,
     nextAssignee,
     patch.dueDate !== undefined ? patch.dueDate : current.dueDate,

@@ -65,7 +65,10 @@ function formatTaskBullet(
   groups?: Group[]
 ): string {
   const tags: string[] = [];
-  if (task.isMajor) tags.push("MAJOR");
+  if (task.isMajor) tags.push("P0/MAJOR");
+  if (task.kind && task.kind !== "feature") {
+    tags.push(task.kind.toUpperCase());
+  }
   if (task.status === "blocked") tags.push("BLOCKED");
   else if (task.status === "in_progress") tags.push("In Progress");
   else if (task.status === "done") tags.push("Done");
@@ -73,6 +76,8 @@ function formatTaskBullet(
   if (isOverdue(task.dueDate, task.status)) tags.push("OVERDUE");
   else if (isDueToday(task.dueDate, task.status)) tags.push("Due Today");
   else if (task.dueDate) tags.push(`Due ${formatShortDate(task.dueDate)}`);
+
+  if (task.branch) tags.push(`branch:${task.branch}`);
 
   if (groups) {
     tags.push(`#${groups.find((g) => g.id === task.groupId)?.slug ?? task.groupId}`);
@@ -201,7 +206,9 @@ export async function queryGemini(params: {
   const formatLine = (t: Task) => {
     const owner = memberName(params.members, t.assigneeId);
     const due = t.dueDate ? formatShortDate(t.dueDate) : "No due date";
-    return `- [${t.isMajor ? "MAJOR" : "Normal"}] [${t.status}] "${t.title}" | Owner: ${owner} | Due: ${due}${t.notes ? ` | Notes: ${t.notes}` : ""}`;
+    const kindTag = (t.kind ?? "feature").toUpperCase();
+    const branchTag = t.branch ? ` | Branch/PR: ${t.branch}` : "";
+    return `- [${t.isMajor ? "P0/MAJOR" : "Normal"}] [${kindTag}] [${t.status}] "${t.title}" | Owner: ${owner} | Due: ${due}${branchTag}${t.notes ? ` | Notes: ${t.notes}` : ""}`;
   };
 
   const taskLines =
@@ -215,26 +222,26 @@ export async function queryGemini(params: {
     .join("\n");
 
   const systemPrompt = [
-    `You are Anchor AI, a sharp, concise teammate inside the "${params.groupName}" group.`,
-    params.groupDescription ? `Group purpose: ${params.groupDescription}` : "",
+    `You are Anchor Dev AI, a sharp Staff Engineer & Release Coordinator inside the "${params.groupName}" engineering group.`,
+    params.groupDescription ? `Group scope: ${params.groupDescription}` : "",
     params.authorName
-      ? `Current speaker asking this message: ${params.authorName} (${params.authorRole ?? "Member"}). When they say "I", "me", or "my", they mean ${params.authorName}.`
+      ? `Current engineer/QA asking: ${params.authorName} (${params.authorRole ?? "Dev"}). When they say "I", "me", or "my", they mean ${params.authorName}.`
       : "",
     "Rules:",
-    "- Keep replies concise and easy to scan.",
-    "- If the user asks for a table, matrix, or structured comparison, format it as a clean markdown table (`| Col | ... |`).",
-    "- Otherwise use short `- ` bullets or a 2-5 line summary, using **bold** only for key task names or statuses.",
-    "- Never invent tasks, owners, or dates not in the workspace context.",
-    "- Prioritize MAJOR, OVERDUE, and BLOCKED tasks so nothing important is missed.",
-    "- When asked about workload or summaries, cover every relevant owner concisely.",
-    "- If asked what to do next, recommend the single highest-urgency task and why.",
+    "- Keep replies crisp, technical, and easy to scan.",
+    "- If the user asks for a table, matrix, or comparison, format it as a clean markdown table (`| Col | ... |`).",
+    "- Otherwise use short `- ` bullets or a 2-5 line summary, using **bold** only for key task names, statuses, or release verdicts.",
+    "- Never invent tasks, branches, owners, or dates not in the workspace context.",
+    "- Always surface P0/MAJOR, HOTFIX, BUG, OVERDUE, and BLOCKED items first so critical ships are never missed.",
+    "- If asked about release readiness or shipping, give a clear Ready/Hold verdict listing exact blockers, open P0/Major items, and pending QA tasks.",
+    "- When asked about standup or workload, cover every relevant engineer/QA concisely.",
     "",
-    `Tasks in ${params.groupName}:`,
+    `Engineering Tasks in ${params.groupName}:`,
     taskLines,
     "",
-    `Team Members: ${params.members.map((m) => `${m.name} (${m.role})`).join(", ")}`,
+    `Engineering Team: ${params.members.map((m) => `${m.name} (${m.role})`).join(", ")}`,
     "",
-    "Recent Group Thread:",
+    "Recent Dev Thread:",
     msgLines || "(None)",
   ]
     .filter(Boolean)
@@ -378,16 +385,22 @@ function tryTaskMutation(params: {
         groupId: parsed.groupId ?? params.groupId,
         title: parsed.title,
         isMajor: parsed.isMajor,
+        kind: parsed.kind,
+        branch: parsed.branch,
         status: parsed.status,
         assigneeId: parsed.assigneeId ?? params.authorId,
         createdById: params.authorId,
         dueDate: parsed.dueDate,
       });
       return {
-        content: `Added ${created.isMajor ? "MAJOR " : ""}task: "${created.title}" (Owner: ${memberName(
+        content: `Added ${created.isMajor ? "P0/MAJOR " : ""}${
+          created.kind !== "feature" ? `[${created.kind.toUpperCase()}] ` : ""
+        }task: "${created.title}" (Owner: ${memberName(
           params.members,
           created.assigneeId
-        )}${created.dueDate ? `, due ${formatShortDate(created.dueDate)}` : ""}).`,
+        )}${created.branch ? `, branch: ${created.branch}` : ""}${
+          created.dueDate ? `, due ${formatShortDate(created.dueDate)}` : ""
+        }).`,
         meta: {
           mode: "local",
           createdTaskId: created.id,
@@ -625,10 +638,12 @@ function buildLocalReply(params: {
         meta: { mode: "local" },
       };
     }
-    const header = "| Task | Priority | Status | Owner |\n| --- | --- | --- | --- |";
+    const header =
+      "| Task | Type | Priority | Status | Owner | Branch |\n| --- | --- | --- | --- | --- | --- |";
     const rows = rowsSource.slice(0, 12).map((t) => {
       const cleanTitle = t.title.replace(/\|/g, "/");
-      const prio = t.isMajor ? "**Major**" : "Normal";
+      const kind = (t.kind ?? "feature").toUpperCase();
+      const prio = t.isMajor ? "**P0 / Major**" : "Normal";
       const status =
         t.status === "in_progress"
           ? "In Progress"
@@ -638,7 +653,8 @@ function buildLocalReply(params: {
               ? "Done"
               : "To Do";
       const owner = memberName(params.members, t.assigneeId);
-      return `| ${cleanTitle} | ${prio} | ${status} | ${owner} |`;
+      const branch = t.branch ? `\`${t.branch}\`` : "-";
+      return `| ${cleanTitle} | ${kind} | ${prio} | ${status} | ${owner} | ${branch} |`;
     });
     return {
       content: `${header}\n${rows.join("\n")}`,
@@ -646,6 +662,52 @@ function buildLocalReply(params: {
         mode: "local",
         referencedTaskIds: rowsSource.slice(0, 12).map((t) => t.id),
       },
+    };
+  }
+
+  // Release readiness check
+  if (/(release|ready|ship|deploy|go live|prod)/i.test(q)) {
+    const blockers = openTasks.filter((t) => t.status === "blocked");
+    const openBugs = openTasks.filter(
+      (t) => t.kind === "bug" || t.kind === "hotfix"
+    );
+    const openQa = openTasks.filter((t) => t.kind === "qa");
+    if (majorOpen.length === 0 && blockers.length === 0 && openBugs.length === 0) {
+      return {
+        content: `**Release Ready** for ${params.groupName}: 0 open P0/Major tasks, 0 blockers, and 0 open bugs${
+          openQa.length > 0 ? ` (${openQa.length} QA check remaining)` : ""
+        }.`,
+        meta: { mode: "local" },
+      };
+    }
+    const topRisks = Array.from(
+      new Set([...blockers, ...majorOpen, ...openBugs])
+    ).slice(0, 5);
+    return {
+      content: `**Hold Release** in ${params.groupName} (${majorOpen.length} P0/Major · ${blockers.length} blocked · ${openBugs.length} bug/hotfix · ${openQa.length} QA open):\n${topRisks
+        .map((t) => formatTaskBullet(t, params.members))
+        .join("\n")}`,
+      meta: { mode: "local", referencedTaskIds: topRisks.map((t) => t.id) },
+    };
+  }
+
+  // Bugs / Hotfixes / QA query
+  if (/\b(bugs?|hotfix(?:es)?|qa|defects?)\b/i.test(q)) {
+    const devItems = openTasks.filter(
+      (t) => t.kind === "bug" || t.kind === "hotfix" || t.kind === "qa"
+    );
+    if (devItems.length === 0) {
+      return {
+        content: `0 open bugs, hotfixes, or QA tasks in ${params.groupName}.`,
+        meta: { mode: "local" },
+      };
+    }
+    return {
+      content: `${devItems.length} open bug/hotfix/QA item${devItems.length === 1 ? "" : "s"} in ${params.groupName}:\n${devItems
+        .slice(0, 6)
+        .map((t) => formatTaskBullet(t, params.members))
+        .join("\n")}`,
+      meta: { mode: "local", referencedTaskIds: devItems.slice(0, 6).map((t) => t.id) },
     };
   }
 

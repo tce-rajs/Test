@@ -5,6 +5,7 @@ import {
   Anchor,
   Check,
   Circle,
+  GitBranch,
   MessageSquarePlus,
   Sparkles,
   Trash2,
@@ -17,7 +18,7 @@ import {
   isDueToday,
   isOverdue,
 } from "@/lib/utils";
-import type { Group, Member, Task, TaskStatus } from "@/types";
+import type { Group, Member, Task, TaskKind, TaskStatus } from "@/types";
 
 interface TaskRowProps {
   task: Task;
@@ -28,6 +29,8 @@ interface TaskRowProps {
     taskId: string,
     patch: Partial<{
       isMajor: boolean;
+      kind: TaskKind;
+      branch: string;
       status: TaskStatus;
       assigneeId: string | null;
       notes: string;
@@ -44,6 +47,25 @@ const STATUS_LABELS: Record<TaskStatus, string> = {
   done: "Done",
 };
 
+const KIND_LABELS: Record<TaskKind, string> = {
+  feature: "Feature",
+  bug: "Bug",
+  hotfix: "Hotfix",
+  qa: "QA",
+  chore: "Chore",
+};
+
+const KIND_VARIANTS: Record<
+  TaskKind,
+  "default" | "major" | "blocked" | "ai" | "muted"
+> = {
+  feature: "default",
+  bug: "blocked",
+  hotfix: "major",
+  qa: "ai",
+  chore: "muted",
+};
+
 export function TaskRow({
   task,
   group,
@@ -55,6 +77,8 @@ export function TaskRow({
 }: TaskRowProps) {
   const [editingNote, setEditingNote] = useState(false);
   const [noteDraft, setNoteDraft] = useState(task.notes);
+  const [editingBranch, setEditingBranch] = useState(false);
+  const [branchDraft, setBranchDraft] = useState(task.branch);
 
   const isDone = task.status === "done";
   const overdue = isOverdue(task.dueDate, task.status);
@@ -117,7 +141,12 @@ export function TaskRow({
           {task.isMajor && !isDone && (
             <Badge variant="major">
               <Anchor className="h-2.5 w-2.5" />
-              Major
+              P0
+            </Badge>
+          )}
+          {task.kind !== "feature" && !isDone && (
+            <Badge variant={KIND_VARIANTS[task.kind]}>
+              {KIND_LABELS[task.kind]}
             </Badge>
           )}
           {task.status === "blocked" && (
@@ -219,6 +248,86 @@ export function TaskRow({
             >
               {overdue ? `Overdue (${formatShortDate(task.dueDate)})` : formatShortDate(task.dueDate)}
             </span>
+          )}
+
+          {!isDone && (
+            <select
+              aria-label="Task kind"
+              title="Change task type"
+              value={task.kind}
+              onChange={(e) =>
+                onUpdate(task.id, { kind: e.target.value as TaskKind })
+              }
+              className="rounded bg-transparent py-0.5 text-[11px] font-medium text-zinc-500 hover:bg-zinc-100 focus:outline-none cursor-pointer"
+            >
+              {(Object.keys(KIND_LABELS) as TaskKind[]).map((k) => (
+                <option key={k} value={k}>
+                  {KIND_LABELS[k]}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {editingBranch ? (
+            <span className="inline-flex items-center gap-1 rounded border border-zinc-300 bg-white px-1.5 py-0.5">
+              <GitBranch className="h-2.5 w-2.5 text-zinc-400" />
+              <input
+                type="text"
+                autoFocus
+                value={branchDraft}
+                onChange={(e) => setBranchDraft(e.target.value)}
+                onBlur={() => {
+                  setEditingBranch(false);
+                  const clean = branchDraft.trim();
+                  if (clean !== task.branch) {
+                    onUpdate(task.id, { branch: clean });
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    setEditingBranch(false);
+                    const clean = branchDraft.trim();
+                    if (clean !== task.branch) {
+                      onUpdate(task.id, { branch: clean });
+                    }
+                  }
+                  if (e.key === "Escape") {
+                    setBranchDraft(task.branch);
+                    setEditingBranch(false);
+                  }
+                }}
+                placeholder="fix/auth or #142"
+                className="w-24 bg-transparent font-mono text-[10px] text-zinc-700 focus:outline-none"
+              />
+            </span>
+          ) : task.branch ? (
+            <button
+              type="button"
+              onClick={() => {
+                setBranchDraft(task.branch);
+                setEditingBranch(true);
+              }}
+              title="Edit branch or PR reference"
+              className="inline-flex items-center gap-1 rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10px] text-zinc-600 hover:border-zinc-300 hover:bg-zinc-100 cursor-pointer"
+            >
+              <GitBranch className="h-2.5 w-2.5 text-zinc-400" />
+              {task.branch}
+            </button>
+          ) : (
+            !isDone && (
+              <button
+                type="button"
+                onClick={() => {
+                  setBranchDraft("");
+                  setEditingBranch(true);
+                }}
+                title="Attach branch or PR"
+                className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 font-mono text-[10px] text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600 cursor-pointer"
+              >
+                <GitBranch className="h-2.5 w-2.5" />
+                +branch
+              </button>
+            )
           )}
 
           {!isDone && (

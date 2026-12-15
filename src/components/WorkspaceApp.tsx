@@ -13,6 +13,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  GitBranch,
   Hash,
   KeyRound,
   Link2,
@@ -40,6 +41,7 @@ import type {
   GroupMessage,
   Member,
   Task,
+  TaskKind,
   TaskStatus,
   WorkspaceSnapshot,
 } from "@/types";
@@ -50,7 +52,7 @@ interface WorkspaceAppProps {
   initialInviteIdentifier?: string | null;
 }
 
-type FilterMode = "all" | "major" | "blocked" | "mine";
+type FilterMode = "all" | "major" | "bugs" | "blocked" | "mine";
 
 const MEMBER_STORAGE_KEY = "anchor_active_member";
 
@@ -134,6 +136,8 @@ export function WorkspaceApp({
   // Quick-capture state
   const [quickInput, setQuickInput] = useState("");
   const [forceMajor, setForceMajor] = useState(false);
+  const [quickKind, setQuickKind] = useState<TaskKind | "">("");
+  const [quickBranch, setQuickBranch] = useState("");
   const [quickDue, setQuickDue] = useState<string | null>(null);
   const [quickAssignee, setQuickAssignee] = useState<string>("");
   const [creatingTask, setCreatingTask] = useState(false);
@@ -285,6 +289,8 @@ export function WorkspaceApp({
 
     const byFilter = base.filter((t) => {
       if (filterMode === "major") return t.isMajor;
+      if (filterMode === "bugs")
+        return t.kind === "bug" || t.kind === "hotfix";
       if (filterMode === "blocked") return t.status === "blocked";
       if (filterMode === "mine") return t.assigneeId === activeMember.id;
       return true;
@@ -295,7 +301,9 @@ export function WorkspaceApp({
       ? byFilter.filter(
           (t) =>
             t.title.toLowerCase().includes(q) ||
-            t.notes.toLowerCase().includes(q)
+            t.notes.toLowerCase().includes(q) ||
+            t.branch.toLowerCase().includes(q) ||
+            t.kind.toLowerCase().includes(q)
         )
       : byFilter;
 
@@ -361,6 +369,8 @@ export function WorkspaceApp({
           quickInput,
           groupId: targetGroupId,
           isMajor: shouldMarkMajor,
+          kind: quickKind || parsedPreview.kind,
+          branch: quickBranch.trim() || parsedPreview.branch,
           dueDate: quickDue ?? parsedPreview.dueDate,
           assigneeId:
             quickAssignee ||
@@ -383,6 +393,8 @@ export function WorkspaceApp({
       }
       setQuickInput("");
       setForceMajor(false);
+      setQuickKind("");
+      setQuickBranch("");
       setQuickDue(null);
       setQuickAssignee("");
     } catch {
@@ -396,6 +408,8 @@ export function WorkspaceApp({
     taskId: string,
     patch: Partial<{
       isMajor: boolean;
+      kind: TaskKind;
+      branch: string;
       status: TaskStatus;
       assigneeId: string | null;
       notes: string;
@@ -588,6 +602,11 @@ export function WorkspaceApp({
         title: msg.content.slice(0, 120),
         notes: `Captured from ${msg.authorName} in group thread`,
         isMajor: true,
+        kind: /\b(bug|hotfix|crash|error|broken|regression)\b/i.test(
+          msg.content
+        )
+          ? "bug"
+          : "feature",
         dueDate: null,
         assigneeId: activeMember?.id ?? null,
         createdById: activeMember?.id ?? null,
@@ -1109,10 +1128,10 @@ export function WorkspaceApp({
               </div>
               <div>
                 <h1 className="text-sm font-semibold tracking-tight text-zinc-900">
-                  Anchor
+                  Anchor Dev
                 </h1>
                 <p className="text-[10px] text-zinc-400">
-                  Never miss a major task
+                  Engineering tasks &amp; @ai standup
                 </p>
               </div>
             </div>
@@ -1121,7 +1140,7 @@ export function WorkspaceApp({
           {/* Radar */}
           <div className="space-y-1">
             <p className="px-2 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-              Radar
+              Release Radar
             </p>
             <button
               type="button"
@@ -1140,7 +1159,7 @@ export function WorkspaceApp({
                     isGlobalMajorView ? "text-amber-600" : "text-zinc-400"
                   )}
                 />
-                All Major Tasks
+                All P0 &amp; Blocked
               </span>
               {totalOpenMajorCount > 0 && (
                 <span className="rounded-full bg-amber-200/70 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
@@ -1176,7 +1195,7 @@ export function WorkspaceApp({
                   autoFocus
                   value={newGroupName}
                   onChange={(e) => setNewGroupName(e.target.value)}
-                  placeholder="Group name (e.g. Dev Group)"
+                  placeholder="Squad name (e.g. Backend, QA)"
                   className="w-full rounded border border-zinc-200 bg-white px-2 py-1 text-xs focus:border-zinc-400 focus:outline-none"
                 />
                 <input
@@ -1409,7 +1428,7 @@ export function WorkspaceApp({
               onChange={(e) => setSelectedView(e.target.value)}
               className="rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1 text-xs font-semibold text-zinc-900 md:hidden"
             >
-              <option value="all-major">All Major Tasks</option>
+              <option value="all-major">All P0 &amp; Blocked</option>
               {groups.map((g) => (
                 <option key={g.id} value={g.id}>
                   #{g.name}
@@ -1434,7 +1453,7 @@ export function WorkspaceApp({
               <div className="flex items-center gap-2">
                 <h2 className="text-base font-semibold tracking-tight text-zinc-900">
                   {isGlobalMajorView
-                    ? "All Major Tasks Radar"
+                    ? "Release Radar · P0 & Blocked"
                     : currentGroup?.name ?? "No Groups"}
                 </h2>
                 <span className="text-xs text-zinc-400">
@@ -1443,8 +1462,8 @@ export function WorkspaceApp({
               </div>
               <p className="text-xs text-zinc-500">
                 {isGlobalMajorView
-                  ? "Every critical and blocked task across all groups in one calm view."
-                  : currentGroup?.description || "Group tasks and team thread"}
+                  ? "Every P0 item and blocked task across engineering squads in one view."
+                  : currentGroup?.description || "Dev tasks, bugs, branches, and @ai standup"}
               </p>
             </div>
           </div>
@@ -1456,7 +1475,7 @@ export function WorkspaceApp({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Filter tasks..."
+                placeholder="Filter tasks, branches..."
                 className="h-7.5 w-40 rounded-lg border border-zinc-200 bg-zinc-50 pl-7 pr-2.5 text-xs text-zinc-800 placeholder:text-zinc-400 focus:border-zinc-400 focus:bg-white focus:outline-none"
               />
             </div>
@@ -1489,7 +1508,7 @@ export function WorkspaceApp({
                   type="text"
                   value={quickInput}
                   onChange={(e) => setQuickInput(e.target.value)}
-                  placeholder='Add a task... e.g. "Ship login !major" (press /)'
+                  placeholder='Add dev task... e.g. "Fix webhook 500 !bug !p0 branch:fix/webhook" (press /)'
                   className="h-8 min-w-0 flex-1 bg-transparent text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none"
                 />
                 <Button
@@ -1519,8 +1538,39 @@ export function WorkspaceApp({
                     )}
                   >
                     <Anchor className="h-3 w-3" />
-                    Major
+                    P0 / Major
                   </button>
+
+                  <select
+                    aria-label="Task kind"
+                    value={quickKind || parsedPreview.kind}
+                    onChange={(e) =>
+                      setQuickKind(e.target.value as TaskKind)
+                    }
+                    className="rounded-md border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] font-medium text-zinc-700 focus:outline-none cursor-pointer"
+                  >
+                    <option value="feature">Type: Feature</option>
+                    <option value="bug">Type: Bug</option>
+                    <option value="hotfix">Type: Hotfix</option>
+                    <option value="qa">Type: QA</option>
+                    <option value="chore">Type: Chore</option>
+                  </select>
+
+                  <div className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] font-medium text-zinc-600 focus-within:border-zinc-400">
+                    <GitBranch className="h-3 w-3 text-zinc-400" />
+                    <input
+                      type="text"
+                      aria-label="Git branch or PR (optional)"
+                      value={quickBranch}
+                      onChange={(e) => setQuickBranch(e.target.value)}
+                      placeholder={
+                        parsedPreview.branch
+                          ? parsedPreview.branch
+                          : "branch/PR..."
+                      }
+                      className="w-24 bg-transparent font-mono text-[11px] text-zinc-700 placeholder:text-zinc-400 focus:outline-none"
+                    />
+                  </div>
 
                   <select
                     aria-label="Task owner"
@@ -1562,8 +1612,18 @@ export function WorkspaceApp({
 
                 {(parsedPreview.groupId ||
                   parsedPreview.dueDate ||
-                  parsedPreview.assigneeId) && (
+                  parsedPreview.assigneeId ||
+                  parsedPreview.branch ||
+                  parsedPreview.kind !== "feature") && (
                   <div className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+                    {parsedPreview.kind !== "feature" && (
+                      <Badge variant="ai">!{parsedPreview.kind}</Badge>
+                    )}
+                    {parsedPreview.branch && (
+                      <Badge variant="muted" className="font-mono">
+                        {parsedPreview.branch}
+                      </Badge>
+                    )}
                     {parsedPreview.groupId && (
                       <Badge variant="default">
                         #
@@ -1599,7 +1659,8 @@ export function WorkspaceApp({
                 {(
                   [
                     { id: "all", label: "All Open" },
-                    { id: "major", label: "Major Only" },
+                    { id: "major", label: "P0 / Major" },
+                    { id: "bugs", label: "Bugs & Hotfixes" },
                     { id: "blocked", label: "Blocked" },
                     { id: "mine", label: `Mine (${activeMember?.name ?? ""})` },
                   ] as const
@@ -1630,9 +1691,12 @@ export function WorkspaceApp({
                     No tasks yet
                   </p>
                   <p className="mt-0.5 text-xs text-zinc-500">
-                    Add your first task above, or tell{" "}
-                    <code className="font-mono">@ai</code> in the group thread:{" "}
-                    <code className="font-mono">add ... !major</code>.
+                    Add a feature, bug, or hotfix above, or tell{" "}
+                    <code className="font-mono">@ai</code> in the dev thread:{" "}
+                    <code className="font-mono">
+                      add Fix auth 401 !bug branch:fix/auth
+                    </code>
+                    .
                   </p>
                 </div>
               ) : (

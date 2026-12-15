@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createTask, getWorkspaceSnapshot } from "@/lib/db";
 import { parseQuickTaskInput } from "@/lib/task-parser";
-import type { TaskStatus } from "@/types";
+import type { TaskKind, TaskStatus } from "@/types";
 
 export async function POST(req: Request) {
   try {
@@ -11,6 +11,8 @@ export async function POST(req: Request) {
       title?: string;
       notes?: string;
       isMajor?: boolean;
+      kind?: TaskKind;
+      branch?: string;
       status?: TaskStatus;
       assigneeId?: string | null;
       createdById?: string | null;
@@ -49,6 +51,13 @@ export async function POST(req: Request) {
         title: parsed.title,
         notes: body.notes ?? "",
         isMajor: body.isMajor ?? parsed.isMajor,
+        kind:
+          body.kind && body.kind !== "feature"
+            ? body.kind
+            : parsed.kind !== "feature"
+              ? parsed.kind
+              : body.kind ?? "feature",
+        branch: body.branch?.trim() || parsed.branch,
         status: body.status ?? parsed.status,
         assigneeId:
           resolveMemberId(
@@ -73,6 +82,8 @@ export async function POST(req: Request) {
       title: body.title,
       notes: body.notes ?? "",
       isMajor: Boolean(body.isMajor),
+      kind: body.kind ?? "feature",
+      branch: body.branch ?? "",
       status: body.status ?? "todo",
       assigneeId: resolveMemberId(body.assigneeId) ?? createdById,
       createdById,

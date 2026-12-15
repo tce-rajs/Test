@@ -94,7 +94,7 @@ export function QuickLoginGate({
               autoFocus
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Maya, Alex, Sam..."
+              placeholder="e.g. Prasanna, Raj, Maya..."
               className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none"
             />
           </div>
@@ -124,7 +124,7 @@ export function QuickLoginGate({
               type="text"
               value={role}
               onChange={(e) => setRole(e.target.value)}
-              placeholder="e.g. Backend, Frontend, QA..."
+              placeholder="e.g. Backend, Frontend, Mobile, QA, DevOps..."
               className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none"
             />
           </div>

@@ -1,5 +1,7 @@
 export type TaskStatus = "todo" | "in_progress" | "blocked" | "done";
 
+export type TaskKind = "feature" | "bug" | "hotfix" | "qa" | "chore";
+
 export interface Group {
   id: string;
   name: string;
@@ -34,6 +36,8 @@ export interface Task {
   title: string;
   notes: string;
   isMajor: boolean;
+  kind: TaskKind;
+  branch: string;
   status: TaskStatus;
   assigneeId: string | null;
   createdById: string | null;

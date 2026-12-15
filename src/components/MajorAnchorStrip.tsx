@@ -5,6 +5,7 @@ import {
   Anchor,
   CheckCircle2,
   Clock,
+  GitBranch,
   Sparkles,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -15,7 +16,18 @@ import {
   isDueToday,
   isOverdue,
 } from "@/lib/utils";
-import type { Group, Member, Task, TaskStatus } from "@/types";
+import type { Group, Member, Task, TaskKind, TaskStatus } from "@/types";
+
+const KIND_BADGE: Record<
+  TaskKind,
+  { label: string; variant: "default" | "major" | "blocked" | "ai" | "muted" }
+> = {
+  feature: { label: "Feature", variant: "default" },
+  bug: { label: "Bug", variant: "blocked" },
+  hotfix: { label: "Hotfix", variant: "major" },
+  qa: { label: "QA", variant: "ai" },
+  chore: { label: "Chore", variant: "muted" },
+};
 
 interface MajorAnchorStripProps {
   majorTasks: Task[];
@@ -39,9 +51,10 @@ export function MajorAnchorStrip({
       <div className="flex items-center justify-between rounded-xl border border-emerald-200/70 bg-emerald-50/50 px-3.5 py-2 text-xs text-emerald-800">
         <div className="flex items-center gap-2">
           <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-          <span className="font-medium">No open major tasks pending.</span>
+          <span className="font-medium">No open P0 / major release items.</span>
           <span className="text-emerald-700/80">
-            Mark any critical task with <code className="font-mono">!major</code> so it stays pinned here.
+            Tag any critical task with <code className="font-mono">!p0</code> or{" "}
+            <code className="font-mono">!major</code> so it stays pinned here.
           </span>
         </div>
       </div>
@@ -65,9 +78,9 @@ export function MajorAnchorStrip({
           </span>
           <div>
             <h2 className="text-xs font-semibold tracking-tight text-zinc-900">
-              Major Anchor{" "}
+              P0 / Major Radar{" "}
               <span className="font-normal text-zinc-500">
-                · {majorTasks.length} must-not-miss
+                · {majorTasks.length} release-critical
               </span>
             </h2>
           </div>
@@ -117,6 +130,17 @@ export function MajorAnchorStrip({
                 </div>
 
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                  {task.kind !== "feature" && (
+                    <Badge variant={KIND_BADGE[task.kind].variant}>
+                      {KIND_BADGE[task.kind].label}
+                    </Badge>
+                  )}
+                  {task.branch && (
+                    <span className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10px] text-zinc-600">
+                      <GitBranch className="h-2.5 w-2.5 text-zinc-400" />
+                      {task.branch}
+                    </span>
+                  )}
                   {blocked && (
                     <Badge variant="blocked">
                       <AlertTriangle className="h-2.5 w-2.5" />

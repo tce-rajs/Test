@@ -13,9 +13,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Anchor — Never Miss a Major Task",
+  title: "Anchor Dev — Engineering Tasks & @ai Standup",
   description:
-    "Quick, clean, minimal task tracker with a Major Task Radar and short @ai answers inside your groups.",
+    "Fast, minimal task tracker built for dev teams: P0/Major radar, bug & hotfix tracking, git branch tags, and @ai engineering replies.",
 };
 
 export default function RootLayout({
