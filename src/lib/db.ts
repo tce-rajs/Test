@@ -150,21 +150,27 @@ function ensureSingleAdmin(db: DatabaseSync): void {
   if (admins.length === 1) return;
 
   if (admins.length === 0) {
-    const first = db
+    const dedicated = db
       .prepare(
         `SELECT id FROM members
-         ORDER BY
-           CASE
-             WHEN id = 'you' THEN 0
-             WHEN LOWER(role) IN ('admin', 'owner') THEN 1
-             ELSE 2
-           END,
-           rowid ASC
+         WHERE id = 'you' OR LOWER(role) IN ('admin', 'owner')
+         ORDER BY CASE WHEN id = 'you' THEN 0 ELSE 1 END, rowid ASC
          LIMIT 1`
       )
       .get() as { id: string } | undefined;
-    if (first) {
-      db.prepare("UPDATE members SET is_admin = 1 WHERE id = ?").run(first.id);
+
+    if (dedicated) {
+      db.prepare("UPDATE members SET is_admin = 1 WHERE id = ?").run(
+        dedicated.id
+      );
+    } else {
+      let adminId = "you";
+      if (db.prepare("SELECT 1 FROM members WHERE id = ?").get(adminId)) {
+        adminId = `admin-${crypto.randomUUID().slice(0, 4)}`;
+      }
+      db.prepare(
+        "INSERT INTO members (id, name, role, initials, color, is_admin) VALUES (?, ?, ?, ?, ?, 1)"
+      ).run(adminId, "Admin", "Admin", "AD", "indigo");
     }
     return;
   }

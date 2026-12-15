@@ -155,6 +155,8 @@ export function WorkspaceApp({
   const [editingGroupName, setEditingGroupName] = useState(false);
   const [groupNameDraft, setGroupNameDraft] = useState("");
 
+  const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
+  const [memberNameDraft, setMemberNameDraft] = useState("");
   const [showNewMember, setShowNewMember] = useState(false);
   const [newMemberName, setNewMemberName] = useState("");
   const [newMemberEmail, setNewMemberEmail] = useState("");
@@ -183,6 +185,7 @@ export function WorkspaceApp({
       } else if (e.key === "Escape") {
         setShowSettings(false);
         setEditingGroupName(false);
+        setEditingMemberId(null);
         setShowNewMember(false);
         setMobileSidebarOpen(false);
       }
@@ -992,6 +995,31 @@ export function WorkspaceApp({
     }
   };
 
+  const handleRenameMember = async (memberId: string) => {
+    if (!activeMember.isAdmin) {
+      setEditingMemberId(null);
+      return;
+    }
+    const clean = memberNameDraft.trim();
+    const current = members.find((m) => m.id === memberId);
+    setEditingMemberId(null);
+    if (!clean || !current || clean === current.name) return;
+
+    touchMutationRef(lastMutationAtRef);
+    const res = await fetch(`/api/members/${memberId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ actorId: activeMember.id, name: clean }),
+    });
+    if (res.ok) {
+      touchMutationRef(lastMutationAtRef);
+      const data = (await res.json()) as { member: Member };
+      setMembers((prev) =>
+        prev.map((m) => (m.id === data.member.id ? data.member : m))
+      );
+    }
+  };
+
   const handleDeleteMember = async (memberId: string) => {
     if (!activeMember.isAdmin) return;
     const target = members.find((m) => m.id === memberId);
@@ -1273,6 +1301,8 @@ export function WorkspaceApp({
             {members.map((m) => {
               const mc = getMemberColorClasses(m.color);
               const isSelectedOwner = assigneeFilter === m.id;
+              const isEditingThisMember =
+                activeMember.isAdmin && editingMemberId === m.id;
               const openCount = tasks.filter(
                 (t) =>
                   t.groupId === currentGroup?.id &&
@@ -1289,50 +1319,92 @@ export function WorkspaceApp({
                       : "text-zinc-600 hover:bg-zinc-100/80"
                   )}
                 >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAssigneeFilter((prev) =>
-                        prev === m.id ? null : m.id
-                      );
-                      setMobileSidebarOpen(false);
-                    }}
-                    title={`Filter tasks assigned to ${m.name}`}
-                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
-                  >
-                    <span
-                      className={cn("h-2 w-2 shrink-0 rounded-full", mc.dot)}
-                    />
-                    <span className="truncate text-zinc-800">{m.name}</span>
-                    {m.isAdmin ? (
-                      <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-indigo-100 px-1 py-0.2 text-[9px] font-semibold text-indigo-700">
-                        <Shield className="h-2.5 w-2.5" />
-                        Admin
-                      </span>
-                    ) : (
-                      <span className="truncate text-[10px] text-zinc-400">
-                        {m.role}
-                      </span>
-                    )}
-                  </button>
-                  <div className="flex shrink-0 items-center gap-1">
-                    {openCount > 0 && (
-                      <span className="rounded bg-zinc-100 px-1 py-0.2 text-[10px] font-medium text-zinc-500">
-                        {openCount}
-                      </span>
-                    )}
-                    {activeMember.isAdmin && !m.isAdmin && (
+                  {isEditingThisMember ? (
+                    <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                      <span
+                        className={cn("h-2 w-2 shrink-0 rounded-full", mc.dot)}
+                      />
+                      <input
+                        type="text"
+                        autoFocus
+                        value={memberNameDraft}
+                        onChange={(e) => setMemberNameDraft(e.target.value)}
+                        onBlur={() => void handleRenameMember(m.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") void handleRenameMember(m.id);
+                          if (e.key === "Escape") setEditingMemberId(null);
+                        }}
+                        aria-label={`Rename ${m.name}`}
+                        className="min-w-0 flex-1 rounded border border-indigo-300 bg-white px-1.5 py-0.5 text-xs text-zinc-900 focus:outline-none"
+                      />
+                    </div>
+                  ) : (
+                    <>
                       <button
                         type="button"
-                        onClick={() => void handleDeleteMember(m.id)}
-                        title={`Remove ${m.name}`}
-                        aria-label={`Remove ${m.name}`}
-                        className="hidden rounded p-0.5 text-zinc-400 hover:bg-rose-50 hover:text-rose-600 group-hover:inline-flex cursor-pointer"
+                        onClick={() => {
+                          setAssigneeFilter((prev) =>
+                            prev === m.id ? null : m.id
+                          );
+                          setMobileSidebarOpen(false);
+                        }}
+                        title={`Filter tasks assigned to ${m.name}`}
+                        className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
                       >
-                        <Trash2 className="h-3 w-3" />
+                        <span
+                          className={cn("h-2 w-2 shrink-0 rounded-full", mc.dot)}
+                        />
+                        <span className="truncate text-zinc-800">{m.name}</span>
+                        {m.isAdmin ? (
+                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-indigo-100 px-1 py-0.2 text-[9px] font-semibold text-indigo-700">
+                            <Shield className="h-2.5 w-2.5" />
+                            Admin
+                          </span>
+                        ) : (
+                          <span className="truncate text-[10px] text-zinc-400">
+                            {m.role}
+                          </span>
+                        )}
                       </button>
-                    )}
-                  </div>
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        {openCount > 0 && (
+                          <span className="rounded bg-zinc-100 px-1 py-0.2 text-[10px] font-medium text-zinc-500">
+                            {openCount}
+                          </span>
+                        )}
+                        {activeMember.isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMemberNameDraft(m.name);
+                              setEditingMemberId(m.id);
+                            }}
+                            title={`Rename ${m.name}`}
+                            aria-label={`Rename ${m.name}`}
+                            className={cn(
+                              "rounded p-0.5 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-800 cursor-pointer",
+                              m.isAdmin
+                                ? "inline-flex"
+                                : "hidden group-hover:inline-flex"
+                            )}
+                          >
+                            <Pencil className="h-2.5 w-2.5" />
+                          </button>
+                        )}
+                        {activeMember.isAdmin && !m.isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteMember(m.id)}
+                            title={`Remove ${m.name}`}
+                            aria-label={`Remove ${m.name}`}
+                            className="hidden rounded p-0.5 text-zinc-400 hover:bg-rose-50 hover:text-rose-600 group-hover:inline-flex cursor-pointer"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  )}
                 </div>
               );
             })}
