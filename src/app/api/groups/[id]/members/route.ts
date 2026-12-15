@@ -20,7 +20,7 @@ export async function POST(
       email?: string | null;
     };
 
-    if (!isMemberAdmin(body.actorId)) {
+    if (!(await isMemberAdmin(body.actorId))) {
       return NextResponse.json(
         { error: "Only the team Admin can add or manage team members." },
         { status: 403 }
@@ -28,7 +28,7 @@ export async function POST(
     }
 
     if (body.memberId) {
-      const memberIds = setGroupMembership(groupId, body.memberId, true);
+      const memberIds = await setGroupMembership(groupId, body.memberId, true);
       return NextResponse.json({ memberIds });
     }
 
@@ -39,13 +39,13 @@ export async function POST(
       );
     }
 
-    const created = createMember({
+    const created = await createMember({
       name: body.name,
       role: body.role,
       email: body.email,
       groupId,
     });
-    const memberIds = setGroupMembership(groupId, created.member.id, true);
+    const memberIds = await setGroupMembership(groupId, created.member.id, true);
     return NextResponse.json({ member: created.member, memberIds });
   } catch (err) {
     console.error("POST /api/groups/[id]/members failed:", err);
@@ -74,7 +74,7 @@ export async function DELETE(
       actorId = actorId ?? body.actorId ?? null;
     }
 
-    if (!isMemberAdmin(actorId)) {
+    if (!(await isMemberAdmin(actorId))) {
       return NextResponse.json(
         { error: "Only the team Admin can remove team members." },
         { status: 403 }
@@ -88,7 +88,7 @@ export async function DELETE(
       );
     }
 
-    const target = getMemberById(memberId);
+    const target = await getMemberById(memberId);
     if (target?.isAdmin) {
       return NextResponse.json(
         { error: "Cannot remove the team Admin." },
@@ -96,7 +96,7 @@ export async function DELETE(
       );
     }
 
-    const memberIds = setGroupMembership(groupId, memberId, false);
+    const memberIds = await setGroupMembership(groupId, memberId, false);
     return NextResponse.json({ memberIds });
   } catch (err) {
     console.error("DELETE /api/groups/[id]/members failed:", err);

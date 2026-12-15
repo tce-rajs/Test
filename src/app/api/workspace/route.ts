@@ -5,7 +5,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    const snapshot = getWorkspaceSnapshot();
+    const snapshot = await getWorkspaceSnapshot();
     return NextResponse.json(snapshot);
   } catch (err) {
     console.error("GET /api/workspace failed:", err);

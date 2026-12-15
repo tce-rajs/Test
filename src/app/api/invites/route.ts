@@ -29,7 +29,7 @@ export async function POST(req: Request) {
     };
 
     if (body.action === "regenerate") {
-      if (!isMemberAdmin(body.actorId)) {
+      if (!(await isMemberAdmin(body.actorId))) {
         return NextResponse.json(
           { error: "Only the team Admin can reset the invite link." },
           { status: 403 }
@@ -41,7 +41,7 @@ export async function POST(req: Request) {
           { status: 400 }
         );
       }
-      const inviteCode = regenerateGroupInvite(body.groupId);
+      const inviteCode = await regenerateGroupInvite(body.groupId);
       if (!inviteCode) {
         return NextResponse.json({ error: "Group not found" }, { status: 404 });
       }
@@ -49,7 +49,7 @@ export async function POST(req: Request) {
     }
 
     if (body.action === "invite_identifier") {
-      if (!isMemberAdmin(body.actorId ?? body.invitedById)) {
+      if (!(await isMemberAdmin(body.actorId ?? body.invitedById))) {
         return NextResponse.json(
           { error: "Only the team Admin can invite users." },
           { status: 403 }
@@ -61,7 +61,7 @@ export async function POST(req: Request) {
           { status: 400 }
         );
       }
-      const res = createEmailOrIdInvite({
+      const res = await createEmailOrIdInvite({
         groupId: body.groupId,
         identifier: body.identifier,
         role: body.role,
@@ -71,7 +71,7 @@ export async function POST(req: Request) {
     }
 
     if (body.action === "cancel") {
-      if (!isMemberAdmin(body.actorId)) {
+      if (!(await isMemberAdmin(body.actorId))) {
         return NextResponse.json(
           { error: "Only the team Admin can cancel invites." },
           { status: 403 }
@@ -83,7 +83,7 @@ export async function POST(req: Request) {
           { status: 400 }
         );
       }
-      const ok = cancelGroupInvite(body.inviteId);
+      const ok = await cancelGroupInvite(body.inviteId);
       return NextResponse.json({ ok });
     }
 
@@ -95,7 +95,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const group = findGroupByInviteCode(code);
+    const group = await findGroupByInviteCode(code);
     if (!group) {
       return NextResponse.json(
         { error: "Invite link is invalid or expired" },
@@ -103,7 +103,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const snapshot = getWorkspaceSnapshot();
+    const snapshot = await getWorkspaceSnapshot();
     let member = body.memberId
       ? snapshot.members.find((m) => m.id === body.memberId) ?? null
       : null;
@@ -111,12 +111,12 @@ export async function POST(req: Request) {
     let joinedGroupIds: string[] = [];
 
     if (!member && body.name && body.name.trim()) {
-      const canClaim = hasMatchingMemberOrPendingInvite({
+      const canClaim = await hasMatchingMemberOrPendingInvite({
         name: body.name,
         email: body.email,
         groupId: group.id,
       });
-      if (!canClaim && !isMemberAdmin(body.actorId)) {
+      if (!canClaim && !(await isMemberAdmin(body.actorId))) {
         return NextResponse.json(
           {
             error:
@@ -125,7 +125,7 @@ export async function POST(req: Request) {
           { status: 403 }
         );
       }
-      const created = createMember({
+      const created = await createMember({
         name: body.name,
         role: body.role,
         email: body.email,
@@ -142,8 +142,8 @@ export async function POST(req: Request) {
       );
     }
 
-    const memberIds = setGroupMembership(group.id, member.id, true);
-    const claimed = claimPendingInvitesForMember(member.id, [
+    const memberIds = await setGroupMembership(group.id, member.id, true);
+    const claimed = await claimPendingInvitesForMember(member.id, [
       member.email,
       member.name,
       body.email,

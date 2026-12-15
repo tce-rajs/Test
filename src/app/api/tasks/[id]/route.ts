@@ -20,7 +20,7 @@ export async function PATCH(
       groupId: string;
     }>;
 
-    const updated = updateTask(id, body);
+    const updated = await updateTask(id, body);
     if (!updated) {
       return NextResponse.json({ error: "Task not found" }, { status: 404 });
     }
@@ -40,7 +40,7 @@ export async function DELETE(
 ) {
   try {
     const { id } = await context.params;
-    const deleted = deleteTask(id);
+    const deleted = await deleteTask(id);
     if (!deleted) {
       return NextResponse.json({ error: "Task not found" }, { status: 404 });
     }

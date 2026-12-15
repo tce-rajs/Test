@@ -19,14 +19,14 @@ export async function PATCH(
       email?: string | null;
     };
 
-    if (!isMemberAdmin(body.actorId)) {
+    if (!(await isMemberAdmin(body.actorId))) {
       return NextResponse.json(
         { error: "Only the team Admin can update member profiles." },
         { status: 403 }
       );
     }
 
-    const updated = updateMember(id, {
+    const updated = await updateMember(id, {
       name: body.name,
       role: body.role,
       email: body.email,
@@ -59,14 +59,14 @@ export async function DELETE(
       actorId = body.actorId ?? null;
     }
 
-    if (!isMemberAdmin(actorId)) {
+    if (!(await isMemberAdmin(actorId))) {
       return NextResponse.json(
         { error: "Only the team Admin can remove users." },
         { status: 403 }
       );
     }
 
-    const target = getMemberById(id);
+    const target = await getMemberById(id);
     if (!target) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
@@ -77,7 +77,7 @@ export async function DELETE(
       );
     }
 
-    const deleted = deleteMember(id);
+    const deleted = await deleteMember(id);
     if (!deleted) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }

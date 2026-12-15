@@ -24,21 +24,21 @@ export async function POST(req: Request) {
       );
     }
 
-    const snap = getWorkspaceSnapshot();
+    const snap = await getWorkspaceSnapshot();
     const group = snap.groups.find((g) => g.id === groupId);
     if (!group) {
       return NextResponse.json({ error: "Group not found" }, { status: 404 });
     }
 
     if (body.clearKey) {
-      setGroupGeminiApiKey(groupId, "");
-      setGroupGeminiModel(groupId, "");
+      await setGroupGeminiApiKey(groupId, "");
+      await setGroupGeminiModel(groupId, "");
     } else if (body.geminiApiKey && body.geminiApiKey.trim()) {
-      setGroupGeminiApiKey(groupId, body.geminiApiKey.trim());
-      setGroupGeminiModel(groupId, "");
+      await setGroupGeminiApiKey(groupId, body.geminiApiKey.trim());
+      await setGroupGeminiModel(groupId, "");
     }
 
-    const activeKey = getGroupGeminiApiKey(groupId);
+    const activeKey = await getGroupGeminiApiKey(groupId);
     let testStatus: { ok: boolean; detail: string } | undefined;
 
     if (body.testConnection && activeKey) {

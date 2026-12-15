@@ -19,7 +19,7 @@ export async function POST(req: Request) {
       dueDate?: string | null;
     };
 
-    const snapshot = getWorkspaceSnapshot();
+    const snapshot = await getWorkspaceSnapshot();
     const resolveGroupId = (candidate?: string | null): string => {
       if (candidate && snapshot.groups.some((g) => g.id === candidate)) {
         return candidate;
@@ -46,7 +46,7 @@ export async function POST(req: Request) {
         );
       }
       const createdById = resolveMemberId(body.createdById);
-      const task = createTask({
+      const task = await createTask({
         groupId: resolveGroupId(parsed.groupId ?? body.groupId),
         title: parsed.title,
         notes: body.notes ?? "",
@@ -77,7 +77,7 @@ export async function POST(req: Request) {
     }
 
     const createdById = resolveMemberId(body.createdById);
-    const task = createTask({
+    const task = await createTask({
       groupId: resolveGroupId(body.groupId),
       title: body.title,
       notes: body.notes ?? "",

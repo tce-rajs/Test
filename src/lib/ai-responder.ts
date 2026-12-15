@@ -308,7 +308,7 @@ export async function queryGemini(params: {
   };
 
   let lastError = "";
-  const cachedModel = getGroupGeminiModel(params.groupId);
+  const cachedModel = await getGroupGeminiModel(params.groupId);
 
   // Fast path: try the cached working model first without extra ListModels latency
   if (cachedModel) {
@@ -320,7 +320,7 @@ export async function queryGemini(params: {
     if (!cachedAttempt.retryable) {
       return { text: null, error: lastError };
     }
-    setGroupGeminiModel(params.groupId, "");
+    await setGroupGeminiModel(params.groupId, "");
   }
 
   const discovered = await discoverGeminiModels(params.apiKey);
@@ -337,7 +337,7 @@ export async function queryGemini(params: {
   for (const model of models) {
     const attempt = await runModel(model);
     if (attempt.text) {
-      setGroupGeminiModel(params.groupId, model);
+      await setGroupGeminiModel(params.groupId, model);
       return { text: attempt.text, model };
     }
     lastError = attempt.error ?? lastError;
@@ -349,7 +349,7 @@ export async function queryGemini(params: {
   return { text: null, error: lastError || "Gemini unavailable" };
 }
 
-function tryTaskMutation(params: {
+async function tryTaskMutation(params: {
   query: string;
   groupId: string;
   authorId: string;
@@ -357,7 +357,7 @@ function tryTaskMutation(params: {
   groups: Group[];
   members: Member[];
   recentMessages: GroupMessage[];
-}): AiReplyResult | null {
+}): Promise<AiReplyResult | null> {
   const raw = params.query.trim();
 
   // Questions (ending with ?) should never mutate tasks
@@ -381,7 +381,7 @@ function tryTaskMutation(params: {
   ) {
     const parsed = parseQuickTaskInput(addMatch[1], params.groups, params.members);
     if (parsed.title) {
-      const created = createTask({
+      const created = await createTask({
         groupId: parsed.groupId ?? params.groupId,
         title: parsed.title,
         isMajor: parsed.isMajor,
@@ -424,7 +424,7 @@ function tryTaskMutation(params: {
       params.recentMessages
     );
     if (match) {
-      const updated = updateTask(match.id, { status: "done" });
+      const updated = await updateTask(match.id, { status: "done" });
       if (updated) {
         const remainingMajor = openTasks.filter(
           (t) => t.isMajor && t.id !== updated.id
@@ -449,7 +449,7 @@ function tryTaskMutation(params: {
       params.recentMessages
     );
     if (match) {
-      const updated = updateTask(match.id, { status: "in_progress" });
+      const updated = await updateTask(match.id, { status: "in_progress" });
       if (updated) {
         return {
           content: `Set to In Progress: "${updated.title}" (Owner: ${memberName(params.members, updated.assigneeId)}).`,
@@ -475,7 +475,7 @@ function tryTaskMutation(params: {
     );
     if (match) {
       const reason = blockMatch[2]?.trim();
-      const updated = updateTask(match.id, {
+      const updated = await updateTask(match.id, {
         status: "blocked",
         notes: reason ? reason : match.notes,
       });
@@ -500,7 +500,7 @@ function tryTaskMutation(params: {
       params.recentMessages
     );
     if (match) {
-      const updated = updateTask(match.id, { isMajor: true });
+      const updated = await updateTask(match.id, { isMajor: true });
       if (updated) {
         return {
           content: `Pinned as P0/MAJOR: "${updated.title}" — it stays pinned at the top until done.`,
@@ -529,7 +529,7 @@ function tryTaskMutation(params: {
         m.id.toLowerCase() === targetName
     );
     if (match && person) {
-      const updated = updateTask(match.id, { assigneeId: person.id });
+      const updated = await updateTask(match.id, { assigneeId: person.id });
       if (updated) {
         return {
           content: `Updated owner of "${updated.title}" to ${person.name}.`,
@@ -548,7 +548,7 @@ function tryTaskMutation(params: {
       params.groupTasks,
       params.recentMessages
     );
-    if (match && deleteTask(match.id)) {
+    if (match && (await deleteTask(match.id))) {
       return {
         content: `Deleted task: "${match.title}".`,
         meta: { mode: "local" },
@@ -571,17 +571,6 @@ function buildLocalReply(params: {
   members: Member[];
   recentMessages: GroupMessage[];
 }): AiReplyResult {
-  // First check natural-language task mutations (works with or without tasks existing)
-  const mutated = tryTaskMutation({
-    query: params.query,
-    groupId: params.groupId,
-    authorId: params.authorId,
-    groupTasks: params.groupTasks,
-    groups: params.groups,
-    members: params.members,
-    recentMessages: params.recentMessages,
-  });
-  if (mutated) return mutated;
 
   const q = params.query.toLowerCase();
   const openTasks = sortByUrgency(
@@ -1058,7 +1047,7 @@ export async function generateGroupAiReply(params: {
   rawMessage: string;
   authorId: string;
 }): Promise<AiReplyResult> {
-  const snapshot = getWorkspaceSnapshot();
+  const snapshot = await getWorkspaceSnapshot();
   const group = snapshot.groups.find((g) => g.id === params.groupId);
   const groupName = group?.name ?? "Group";
   const groupDescription = group?.description ?? "";
@@ -1067,11 +1056,11 @@ export async function generateGroupAiReply(params: {
   const groupMembers = snapshot.members.filter((m) =>
     groupMemberIds.has(m.id)
   );
-  const recentMessages = listGroupMessages(params.groupId, 14);
+  const recentMessages = await listGroupMessages(params.groupId, 14);
   const query = stripAiTrigger(params.rawMessage);
 
   // Execute explicit task mutations immediately even when Gemini key is enabled
-  const mutated = tryTaskMutation({
+  const mutated = await tryTaskMutation({
     query,
     groupId: params.groupId,
     authorId: params.authorId,
@@ -1082,7 +1071,7 @@ export async function generateGroupAiReply(params: {
   });
   if (mutated) return mutated;
 
-  const apiKey = getGroupGeminiApiKey(params.groupId);
+  const apiKey = await getGroupGeminiApiKey(params.groupId);
   const speaker = snapshot.members.find((m) => m.id === params.authorId);
   let geminiFallbackNote = "";
   if (apiKey && query) {

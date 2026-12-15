@@ -19,7 +19,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const snapshot = getWorkspaceSnapshot();
+    const snapshot = await getWorkspaceSnapshot();
     const targetGroupId =
       body.groupId && snapshot.groups.some((g) => g.id === body.groupId)
         ? body.groupId
@@ -35,7 +35,7 @@ export async function POST(req: Request) {
     const author =
       snapshot.members.find((m) => m.id === body.authorId) ?? snapshot.members[0];
 
-    const message = createMessage({
+    const message = await createMessage({
       groupId: targetGroupId,
       authorId: author?.id ?? "you",
       authorName: author?.name ?? "You",
@@ -55,7 +55,7 @@ export async function POST(req: Request) {
         rawMessage: body.content,
         authorId: author?.id ?? "you",
       });
-      aiMessage = createMessage({
+      aiMessage = await createMessage({
         groupId: targetGroupId,
         authorId: "ai",
         authorName: "Dev AI",

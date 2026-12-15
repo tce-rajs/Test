@@ -12,13 +12,13 @@ export async function PATCH(
       name?: string;
       description?: string;
     };
-    if (!isMemberAdmin(body.actorId)) {
+    if (!(await isMemberAdmin(body.actorId))) {
       return NextResponse.json(
         { error: "Only the team Admin can update the group details." },
         { status: 403 }
       );
     }
-    const group = updateGroup(id, {
+    const group = await updateGroup(id, {
       name: body.name,
       description: body.description,
     });

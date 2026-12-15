@@ -21,12 +21,12 @@ export async function POST(req: Request) {
       );
     }
 
-    const canSelfJoin = hasMatchingMemberOrPendingInvite({
+    const canSelfJoin = await hasMatchingMemberOrPendingInvite({
       name: body.name,
       email: body.email,
       groupId: body.groupId,
     });
-    const actorIsAdmin = isMemberAdmin(body.actorId);
+    const actorIsAdmin = await isMemberAdmin(body.actorId);
 
     if (!canSelfJoin && !actorIsAdmin) {
       return NextResponse.json(
@@ -38,7 +38,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const result = createMember({
+    const result = await createMember({
       name: body.name,
       role: body.role,
       email: body.email,

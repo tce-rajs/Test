@@ -9,10 +9,10 @@ export async function DELETE(
     const { id } = await context.params;
     const url = new URL(req.url);
     if (id === "clear" && url.searchParams.get("groupId")) {
-      clearGroupMessages(url.searchParams.get("groupId")!);
+      await clearGroupMessages(url.searchParams.get("groupId")!);
       return NextResponse.json({ ok: true });
     }
-    const deleted = deleteMessage(id);
+    const deleted = await deleteMessage(id);
     if (!deleted) {
       return NextResponse.json({ error: "Message not found" }, { status: 404 });
     }

@@ -247,7 +247,7 @@ export function WorkspaceApp({
 
     const interval = setInterval(() => {
       void syncWorkspace();
-    }, 4000);
+    }, 12000);
     return () => clearInterval(interval);
   }, [sendingMsg, creatingTask]);
 

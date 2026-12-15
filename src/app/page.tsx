@@ -8,7 +8,7 @@ export default async function HomePage({
 }: {
   searchParams: Promise<{ invite?: string; id?: string }>;
 }) {
-  const initialData = getWorkspaceSnapshot();
+  const initialData = await getWorkspaceSnapshot();
   const { invite, id } = await searchParams;
   return (
     <WorkspaceApp

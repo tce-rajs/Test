@@ -8,7 +8,7 @@ const nextConfig: NextConfig = {
     "*.trycloudflare.com",
     "*.loca.lt",
   ],
-  serverExternalPackages: ["node:sqlite"],
+  serverExternalPackages: ["node:sqlite", "firebase-admin"],
   turbopack: {
     rules: {
       "*.css": {
