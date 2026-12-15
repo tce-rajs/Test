@@ -1,54 +1,36 @@
-# TaskSnap — AI-Powered Team Task Manager
+This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 
-TaskSnap makes software task documentation effortless: describe work in rough language from your **terminal**, **any browser tab**, or the **main web view**, review/edit the AI-formatted issue, and confirm in one keystroke.
+## Getting Started
 
-## Ways to Add Tasks in Seconds
-
-### 1. From Your Terminal / IDE (No Browser Needed)
-
-```bash
-npm install
-npm run build
-npm link
-
-# Log a task right from any directory:
-tasksnap "fixed jwt expiry bug on /api/auth/refresh in safari mobile"
-```
-
-Press **`Enter`** to confirm & create the GitHub Issue, **`e`** to tweak the title/description inline, or **`c`** to cancel.
-
-### 2. From Any Browser Tab (`?quick=1` + Bookmarklet)
-
-- Click **Add Anywhere** in the app header and drag **`+ TaskSnap Quick Add`** to your bookmarks bar.
-- Clicking it on any webpage captures your highlighted text into a compact `/?quick=1&text=...` popup—glance and press **`Ctrl/Cmd + Enter`** to submit.
-
-### 3. Main Web App
+First, run the development server:
 
 ```bash
 npm run dev
+# or
+yarn dev
+# or
+pnpm dev
+# or
+bun dev
 ```
 
-- Frontend: `http://localhost:5173`
-- API server: `http://localhost:3001`
+Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
 
-### Production Build & Start
+You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 
-```bash
-npm run build
-npm start
-```
+This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
-### Configuration (Optional)
+## Learn More
 
-Copy `.env.example` to `.env` or click the **Settings** icon in the top-right corner of the app:
+To learn more about Next.js, take a look at the following resources:
 
-- `GITHUB_REPOSITORY=your-org/your-team-repo`
-- `GITHUB_TOKEN=ghp_...`
-- One of `GEMINI_API_KEY`, `OPENAI_API_KEY`, or `ANTHROPIC_API_KEY` (or use the built-in local refiner with zero keys).
+- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
+- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
 
-## Tests
+You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
 
-```bash
-npm test
-npm run typecheck
-```
+## Deploy on Vercel
+
+The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+
+Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
