@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { createMember } from "@/lib/db";
+import {
+  createMember,
+  hasMatchingMemberOrPendingInvite,
+  isMemberAdmin,
+} from "@/lib/db";
 
 export async function POST(req: Request) {
   try {
@@ -8,6 +12,7 @@ export async function POST(req: Request) {
       role?: string;
       email?: string;
       groupId?: string;
+      actorId?: string | null;
     };
     if (!body.name || !body.name.trim()) {
       return NextResponse.json(
@@ -15,6 +20,24 @@ export async function POST(req: Request) {
         { status: 400 }
       );
     }
+
+    const canSelfJoin = hasMatchingMemberOrPendingInvite({
+      name: body.name,
+      email: body.email,
+      groupId: body.groupId,
+    });
+    const actorIsAdmin = isMemberAdmin(body.actorId);
+
+    if (!canSelfJoin && !actorIsAdmin) {
+      return NextResponse.json(
+        {
+          error:
+            "Only the team Admin can add new users. Pick your profile or sign in with your invited Gmail/ID.",
+        },
+        { status: 403 }
+      );
+    }
+
     const result = createMember({
       name: body.name,
       role: body.role,
@@ -32,7 +55,7 @@ export async function POST(req: Request) {
   } catch (err) {
     console.error("POST /api/members failed:", err);
     return NextResponse.json(
-      { error: "Failed to sign in member" },
+      { error: "Failed to add or sign in member" },
       { status: 500 }
     );
   }

@@ -6,6 +6,8 @@ import {
   createMember,
   findGroupByInviteCode,
   getWorkspaceSnapshot,
+  hasMatchingMemberOrPendingInvite,
+  isMemberAdmin,
   regenerateGroupInvite,
   setGroupMembership,
 } from "@/lib/db";
@@ -14,6 +16,7 @@ export async function POST(req: Request) {
   try {
     const body = (await req.json()) as {
       action?: "accept" | "regenerate" | "invite_identifier" | "cancel";
+      actorId?: string | null;
       inviteCode?: string;
       inviteId?: string;
       groupId?: string;
@@ -26,6 +29,12 @@ export async function POST(req: Request) {
     };
 
     if (body.action === "regenerate") {
+      if (!isMemberAdmin(body.actorId)) {
+        return NextResponse.json(
+          { error: "Only the team Admin can reset the invite link." },
+          { status: 403 }
+        );
+      }
       if (!body.groupId) {
         return NextResponse.json(
           { error: "groupId is required" },
@@ -40,6 +49,12 @@ export async function POST(req: Request) {
     }
 
     if (body.action === "invite_identifier") {
+      if (!isMemberAdmin(body.actorId ?? body.invitedById)) {
+        return NextResponse.json(
+          { error: "Only the team Admin can invite users." },
+          { status: 403 }
+        );
+      }
       if (!body.groupId || !body.identifier || !body.identifier.trim()) {
         return NextResponse.json(
           { error: "groupId and email/ID are required" },
@@ -50,12 +65,18 @@ export async function POST(req: Request) {
         groupId: body.groupId,
         identifier: body.identifier,
         role: body.role,
-        invitedById: body.invitedById,
+        invitedById: body.invitedById ?? body.actorId,
       });
       return NextResponse.json(res, { status: 201 });
     }
 
     if (body.action === "cancel") {
+      if (!isMemberAdmin(body.actorId)) {
+        return NextResponse.json(
+          { error: "Only the team Admin can cancel invites." },
+          { status: 403 }
+        );
+      }
       if (!body.inviteId) {
         return NextResponse.json(
           { error: "inviteId is required" },
@@ -90,6 +111,20 @@ export async function POST(req: Request) {
     let joinedGroupIds: string[] = [];
 
     if (!member && body.name && body.name.trim()) {
+      const canClaim = hasMatchingMemberOrPendingInvite({
+        name: body.name,
+        email: body.email,
+        groupId: group.id,
+      });
+      if (!canClaim && !isMemberAdmin(body.actorId)) {
+        return NextResponse.json(
+          {
+            error:
+              "Only the team Admin can add new users. Ask your Admin to invite your Gmail/ID first.",
+          },
+          { status: 403 }
+        );
+      }
       const created = createMember({
         name: body.name,
         role: body.role,

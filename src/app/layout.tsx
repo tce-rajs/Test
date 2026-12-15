@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Anchor Dev — Engineering Tasks & @ai Standup",
+  title: "DevBoard — Engineering Tasks & @ai Standup",
   description:
     "Fast, minimal task tracker built for dev teams: P0/Major radar, bug & hotfix tracking, git branch tags, and @ai engineering replies.",
 };

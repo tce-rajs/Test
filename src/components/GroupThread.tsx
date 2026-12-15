@@ -2,12 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
-  Anchor,
   ArrowUp,
   Bot,
   Check,
   Copy,
   Eraser,
+  Flag,
   GripHorizontal,
   Link2,
   Mail,
@@ -15,6 +15,7 @@ import {
   PanelRight,
   Plus,
   RefreshCw,
+  Shield,
   Sparkles,
   Trash2,
   UserPlus,
@@ -119,7 +120,7 @@ export function GroupThread({
   const mentionOptions =
     mentionQuery !== null
       ? [
-          { id: "ai", label: "@ai", sub: "Ask Anchor AI" },
+          { id: "ai", label: "@ai", sub: "Ask Dev AI" },
           ...members.map((m) => ({
             id: m.id,
             label: `@${m.name}`,
@@ -244,11 +245,14 @@ export function GroupThread({
                   >
                     <span className={cn("h-1.5 w-1.5 rounded-full", mc.dot)} />
                     {m.name}
+                    {m.isAdmin && (
+                      <Shield className="h-2.5 w-2.5 text-indigo-600" />
+                    )}
                   </span>
                 );
               })
             )}
-            {(onToggleMember || onAddNewMemberToGroup) && (
+            {activeMember.isAdmin && (onToggleMember || onAddNewMemberToGroup) && (
               <button
                 type="button"
                 onClick={() => setShowMembersPopover((v) => !v)}
@@ -259,7 +263,7 @@ export function GroupThread({
                 People
               </button>
             )}
-            {group.inviteCode && (
+            {activeMember.isAdmin && group.inviteCode && (
               <button
                 type="button"
                 onClick={() => void handleCopyInvite()}
@@ -281,7 +285,7 @@ export function GroupThread({
             )}
           </div>
 
-          {showMembersPopover && (
+          {activeMember.isAdmin && showMembersPopover && (
             <div className="mt-2 rounded-xl border border-zinc-200 bg-zinc-50/90 p-2.5 text-xs shadow-sm">
               <div className="mb-1.5 flex items-center justify-between">
                 <span className="text-[11px] font-semibold text-zinc-800">
@@ -396,7 +400,7 @@ export function GroupThread({
                             ? `${window.location.origin}${invitePath}`
                             : invitePath;
                         const mailSubject = encodeURIComponent(
-                          `Join ${group.name} on Anchor`
+                          `Join ${group.name} on DevBoard`
                         );
                         const mailBody = encodeURIComponent(
                           `Hey,\n\nJoin our "${group.name}" group here:\n${fullUrl}\n\n(Enter your Gmail/ID "${inv.identifier}" when signing in.)`
@@ -479,7 +483,7 @@ export function GroupThread({
                           {m.name}
                           {inGroup ? " ✓" : " +"}
                         </button>
-                        {onDeleteMember && allMembers.length > 1 && (
+                        {onDeleteMember && !m.isAdmin && allMembers.length > 1 && (
                           <button
                             type="button"
                             onClick={() => void onDeleteMember(m.id)}
@@ -668,8 +672,8 @@ export function GroupThread({
                           title="Turn this message into a Major Task"
                           className="hidden items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 hover:bg-amber-100 group-hover:inline-flex cursor-pointer"
                         >
-                          <Anchor className="h-2.5 w-2.5" />
-                          Major
+                          <Flag className="h-2.5 w-2.5" />
+                          P0
                         </button>
                       ) : (
                         <button
@@ -713,7 +717,7 @@ export function GroupThread({
         {sending && (
           <div className="flex items-center gap-2 self-start rounded-2xl rounded-bl-sm border border-indigo-200/60 bg-indigo-50/40 px-3 py-2 text-xs text-indigo-700">
             <Sparkles className="h-3.5 w-3.5 animate-pulse" />
-            <span>Anchor AI is typing...</span>
+            <span>Dev AI is typing...</span>
           </div>
         )}
 

@@ -8,21 +8,23 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
-  Anchor,
   Calendar,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Flag,
   GitBranch,
-  Hash,
   KeyRound,
   Link2,
   LogOut,
   Maximize2,
   MessageSquare,
+  Pencil,
   Plus,
   Search,
+  Shield,
   Sparkles,
+  Terminal,
   Trash2,
   UserPlus,
   X,
@@ -106,9 +108,6 @@ export function WorkspaceApp({
   const [joiningInvite, setJoiningInvite] = useState(false);
   const [inviteError, setInviteError] = useState<string | null>(null);
 
-  const [selectedView, setSelectedView] = useState<string>(
-    initialData.groups[0]?.id ?? "all-major"
-  );
   const storedMemberId = useSyncExternalStore(
     subscribeMemberStorage,
     getStoredMemberSnapshot,
@@ -150,15 +149,14 @@ export function WorkspaceApp({
   const lastMutationAtRef = useRef<number>(0);
 
   // Modals / Inline Forms
-  const [showNewGroup, setShowNewGroup] = useState(false);
-  const [newGroupName, setNewGroupName] = useState("");
-  const [newGroupDesc, setNewGroupDesc] = useState("");
-  const [creatingGroup, setCreatingGroup] = useState(false);
-  const [groupError, setGroupError] = useState<string | null>(null);
+  const [editingGroupName, setEditingGroupName] = useState(false);
+  const [groupNameDraft, setGroupNameDraft] = useState("");
 
   const [showNewMember, setShowNewMember] = useState(false);
   const [newMemberName, setNewMemberName] = useState("");
+  const [newMemberEmail, setNewMemberEmail] = useState("");
   const [newMemberRole, setNewMemberRole] = useState("");
+  const [memberError, setMemberError] = useState<string | null>(null);
 
   const [showSettings, setShowSettings] = useState(false);
   const [geminiKeyDraft, setGeminiKeyDraft] = useState("");
@@ -181,7 +179,7 @@ export function WorkspaceApp({
         quickInputRef.current?.focus();
       } else if (e.key === "Escape") {
         setShowSettings(false);
-        setShowNewGroup(false);
+        setEditingGroupName(false);
         setShowNewMember(false);
       }
     };
@@ -235,12 +233,6 @@ export function WorkspaceApp({
         });
         setInvites(snap.invites);
         setAiConfiguredGroups(snap.aiConfiguredGroups);
-        setSelectedView((prev) => {
-          if (prev === "all-major") return prev;
-          return snap.groups.some((g) => g.id === prev)
-            ? prev
-            : snap.groups[0]?.id ?? "all-major";
-        });
       } catch {
         // ignore transient polling failures
       }
@@ -252,29 +244,27 @@ export function WorkspaceApp({
     return () => clearInterval(interval);
   }, [sendingMsg, creatingTask]);
 
-  const isGlobalMajorView = selectedView === "all-major";
-  const currentGroup = useMemo(
-    () => groups.find((g) => g.id === selectedView) ?? groups[0],
-    [groups, selectedView]
-  );
+  const currentGroup = groups[0];
   const activeMember = useMemo(
     () =>
       members.find((m) => m.id === activeMemberId) ??
       members[0] ?? {
         id: "you",
-        name: "You",
-        role: "Owner",
-        initials: "YO",
+        name: "Admin",
+        role: "Admin",
+        initials: "AD",
         color: "indigo",
+        isAdmin: true,
       },
     [members, activeMemberId]
   );
 
   const currentGroupMembers = useMemo(() => {
-    if (isGlobalMajorView || !currentGroup) return members;
+    if (!currentGroup) return members;
     const ids = new Set(groupMembers[currentGroup.id] ?? []);
-    return members.filter((m) => ids.has(m.id));
-  }, [isGlobalMajorView, currentGroup, groupMembers, members]);
+    const inGroup = members.filter((m) => ids.has(m.id));
+    return inGroup.length > 0 ? inGroup : members;
+  }, [currentGroup, groupMembers, members]);
 
   // Live parser preview for Quick Capture
   const parsedPreview = useMemo(
@@ -283,9 +273,9 @@ export function WorkspaceApp({
   );
 
   const visibleTasks = useMemo(() => {
-    const base = isGlobalMajorView
-      ? tasks.filter((t) => t.isMajor || t.status === "blocked")
-      : tasks.filter((t) => t.groupId === currentGroup?.id);
+    const base = currentGroup
+      ? tasks.filter((t) => t.groupId === currentGroup.id)
+      : tasks;
 
     const byFilter = base.filter((t) => {
       if (filterMode === "major") return t.isMajor;
@@ -317,8 +307,7 @@ export function WorkspaceApp({
     });
   }, [
     tasks,
-    isGlobalMajorView,
-    currentGroup?.id,
+    currentGroup,
     filterMode,
     activeMember.id,
     searchQuery,
@@ -337,10 +326,18 @@ export function WorkspaceApp({
     [visibleTasks]
   );
 
-  const totalOpenMajorCount = useMemo(
-    () => tasks.filter((t) => t.isMajor && t.status !== "done").length,
-    [tasks]
-  );
+  const filterCounts = useMemo(() => {
+    const base = (
+      currentGroup ? tasks.filter((t) => t.groupId === currentGroup.id) : tasks
+    ).filter((t) => t.status !== "done");
+    return {
+      all: base.length,
+      major: base.filter((t) => t.isMajor).length,
+      bugs: base.filter((t) => t.kind === "bug" || t.kind === "hotfix").length,
+      blocked: base.filter((t) => t.status === "blocked").length,
+      mine: base.filter((t) => t.assigneeId === activeMember.id).length,
+    };
+  }, [tasks, currentGroup, activeMember.id]);
 
   const currentGroupMessages = useMemo(
     () => messages.filter((m) => m.groupId === currentGroup?.id),
@@ -358,10 +355,8 @@ export function WorkspaceApp({
     setCreatingTask(true);
     setTaskError(null);
     try {
-      const targetGroupId =
-        parsedPreview.groupId ?? currentGroup?.id ?? groups[0]?.id;
-      const shouldMarkMajor =
-        isGlobalMajorView || forceMajor || parsedPreview.isMajor;
+      const targetGroupId = currentGroup.id;
+      const shouldMarkMajor = forceMajor || parsedPreview.isMajor;
       const res = await fetch("/api/tasks", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -388,9 +383,6 @@ export function WorkspaceApp({
       const data = (await res.json()) as { task: Task };
       lastMutationAtRef.current = Date.now();
       setTasks((prev) => [data.task, ...prev]);
-      if (parsedPreview.groupId && !isGlobalMajorView) {
-        setSelectedView(parsedPreview.groupId);
-      }
       setQuickInput("");
       setForceMajor(false);
       setQuickKind("");
@@ -524,9 +516,6 @@ export function WorkspaceApp({
   };
 
   const handleAskAiAboutTask = async (task: Task) => {
-    if (isGlobalMajorView && task.groupId) {
-      setSelectedView(task.groupId);
-    }
     setChatMinimized(false);
     setMobileThreadOpen(true);
     await handleSendMessage(
@@ -618,94 +607,70 @@ export function WorkspaceApp({
     }
   };
 
-  const handleCreateGroup = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newGroupName.trim() || creatingGroup) return;
-    setCreatingGroup(true);
-    setGroupError(null);
-    try {
-      const res = await fetch("/api/groups", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: newGroupName,
-          description: newGroupDesc,
-          createdById: activeMember.id,
-        }),
-      });
-      if (!res.ok) {
-        const err = (await res.json().catch(() => ({}))) as { error?: string };
-        setGroupError(err.error || "Could not create group.");
-        return;
-      }
-      const data = (await res.json()) as { group: Group; memberIds: string[] };
-      lastMutationAtRef.current = Date.now();
-      setGroups((prev) => [...prev, data.group]);
-      setGroupMembers((prev) => ({
-        ...prev,
-        [data.group.id]: data.memberIds,
-      }));
-      setSelectedView(data.group.id);
-      setNewGroupName("");
-      setNewGroupDesc("");
-      setShowNewGroup(false);
-    } catch {
-      setGroupError("Network error while creating group.");
-    } finally {
-      setCreatingGroup(false);
+  const handleRenameGroup = async () => {
+    if (!currentGroup || !activeMember.isAdmin) {
+      setEditingGroupName(false);
+      return;
     }
-  };
-
-  const handleDeleteGroup = async (groupId: string) => {
+    const clean = groupNameDraft.trim();
+    setEditingGroupName(false);
+    if (!clean || clean === currentGroup.name) return;
     touchMutationRef(lastMutationAtRef);
-    const res = await fetch(`/api/groups/${groupId}`, { method: "DELETE" });
+    const res = await fetch(`/api/groups/${currentGroup.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ actorId: activeMember.id, name: clean }),
+    });
     if (res.ok) {
       touchMutationRef(lastMutationAtRef);
-      const remaining = groups.filter((g) => g.id !== groupId);
-      setGroups(remaining);
-      setTasks((prev) => prev.filter((t) => t.groupId !== groupId));
-      setMessages((prev) => prev.filter((m) => m.groupId !== groupId));
-      if (selectedView === groupId) {
-        setSelectedView(remaining[0]?.id ?? "all-major");
-      }
+      const data = (await res.json()) as { group: Group };
+      setGroups((prev) =>
+        prev.map((g) => (g.id === data.group.id ? data.group : g))
+      );
     }
   };
 
   const handleCreateMember = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newMemberName.trim()) return;
+    if (!newMemberName.trim() || !activeMember.isAdmin) return;
+    setMemberError(null);
     const res = await fetch("/api/members", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         name: newMemberName,
         role: newMemberRole || "Member",
+        email: newMemberEmail.trim() || undefined,
         groupId: currentGroup?.id,
+        actorId: activeMember.id,
       }),
     });
-    if (res.ok) {
-      const data = (await res.json()) as { member: Member };
-      touchMutationRef(lastMutationAtRef);
-      setMembers((prev) =>
-        prev.some((m) => m.id === data.member.id)
-          ? prev
-          : [...prev, data.member]
-      );
-      if (currentGroup) {
-        setGroupMembers((prev) => {
-          const existing = prev[currentGroup.id] ?? [];
-          if (existing.includes(data.member.id)) return prev;
-          return {
-            ...prev,
-            [currentGroup.id]: [...existing, data.member.id],
-          };
-        });
-      }
-      selectActiveMember(data.member.id);
-      setNewMemberName("");
-      setNewMemberRole("");
-      setShowNewMember(false);
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { error?: string };
+      setMemberError(err.error || "Could not add user.");
+      return;
     }
+    const data = (await res.json()) as { member: Member };
+    touchMutationRef(lastMutationAtRef);
+    setMembers((prev) =>
+      prev.some((m) => m.id === data.member.id)
+        ? prev
+        : [...prev, data.member]
+    );
+    if (currentGroup) {
+      setGroupMembers((prev) => {
+        const existing = prev[currentGroup.id] ?? [];
+        if (existing.includes(data.member.id)) return prev;
+        return {
+          ...prev,
+          [currentGroup.id]: [...existing, data.member.id],
+        };
+      });
+    }
+    setNewMemberName("");
+    setNewMemberEmail("");
+    setNewMemberRole("");
+    setShowNewMember(false);
   };
 
   const invitedGroup = useMemo(() => {
@@ -747,7 +712,10 @@ export function WorkspaceApp({
           role,
         }),
       });
-      if (!res.ok) throw new Error("Failed to join group");
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(err.error || "Only the team Admin can add new users.");
+      }
       const data = (await res.json()) as {
         group: Group;
         member: Member;
@@ -774,7 +742,6 @@ export function WorkspaceApp({
         )
       );
       selectActiveMember(data.member.id);
-      setSelectedView(data.group.id);
       clearInviteUrl();
       return;
     }
@@ -790,7 +757,8 @@ export function WorkspaceApp({
       }),
     });
     if (!res.ok) {
-      throw new Error("Failed to join");
+      const err = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(err.error || "Only the team Admin can add new users.");
     }
     const data = (await res.json()) as {
       member: Member;
@@ -824,7 +792,6 @@ export function WorkspaceApp({
             )
         )
       );
-      setSelectedView(joinedIds[0]);
     }
     selectActiveMember(data.member.id);
     clearInviteUrl();
@@ -851,7 +818,6 @@ export function WorkspaceApp({
           ...prev,
           [data.group.id]: data.memberIds,
         }));
-        setSelectedView(data.group.id);
       }
     }
     selectActiveMember(memberId);
@@ -886,7 +852,6 @@ export function WorkspaceApp({
         ...prev,
         [data.group.id]: data.memberIds,
       }));
-      setSelectedView(data.group.id);
       clearInviteUrl();
     } catch {
       setInviteError("Network error while joining group.");
@@ -896,11 +861,16 @@ export function WorkspaceApp({
   };
 
   const handleRegenerateInvite = async (groupId: string) => {
+    if (!activeMember.isAdmin) return;
     touchMutationRef(lastMutationAtRef);
     const res = await fetch("/api/invites", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "regenerate", groupId }),
+      body: JSON.stringify({
+        action: "regenerate",
+        groupId,
+        actorId: activeMember.id,
+      }),
     });
     if (res.ok) {
       touchMutationRef(lastMutationAtRef);
@@ -917,7 +887,7 @@ export function WorkspaceApp({
   };
 
   const handleInviteIdentifier = async (identifier: string, role: string) => {
-    if (!currentGroup) return;
+    if (!currentGroup || !activeMember.isAdmin) return;
     touchMutationRef(lastMutationAtRef);
     const res = await fetch("/api/invites", {
       method: "POST",
@@ -928,6 +898,7 @@ export function WorkspaceApp({
         identifier,
         role,
         invitedById: activeMember.id,
+        actorId: activeMember.id,
       }),
     });
     if (res.ok) {
@@ -952,12 +923,17 @@ export function WorkspaceApp({
   };
 
   const handleCancelInvite = async (inviteId: string) => {
+    if (!activeMember.isAdmin) return;
     touchMutationRef(lastMutationAtRef);
     setInvites((prev) => prev.filter((i) => i.id !== inviteId));
     await fetch("/api/invites", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "cancel", inviteId }),
+      body: JSON.stringify({
+        action: "cancel",
+        inviteId,
+        actorId: activeMember.id,
+      }),
     });
   };
 
@@ -965,12 +941,12 @@ export function WorkspaceApp({
     memberId: string,
     inGroup: boolean
   ) => {
-    if (!currentGroup) return;
+    if (!currentGroup || !activeMember.isAdmin) return;
     touchMutationRef(lastMutationAtRef);
     const res = await fetch(`/api/groups/${currentGroup.id}/members`, {
       method: inGroup ? "POST" : "DELETE",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ memberId }),
+      body: JSON.stringify({ memberId, actorId: activeMember.id }),
     });
     if (res.ok) {
       touchMutationRef(lastMutationAtRef);
@@ -983,12 +959,12 @@ export function WorkspaceApp({
   };
 
   const handleAddNewMemberToGroup = async (name: string, role: string) => {
-    if (!currentGroup) return;
+    if (!currentGroup || !activeMember.isAdmin) return;
     touchMutationRef(lastMutationAtRef);
     const res = await fetch(`/api/groups/${currentGroup.id}/members`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, role }),
+      body: JSON.stringify({ name, role, actorId: activeMember.id }),
     });
     if (res.ok) {
       touchMutationRef(lastMutationAtRef);
@@ -1011,10 +987,14 @@ export function WorkspaceApp({
   };
 
   const handleDeleteMember = async (memberId: string) => {
+    if (!activeMember.isAdmin) return;
+    const target = members.find((m) => m.id === memberId);
+    if (!target || target.isAdmin) return;
     touchMutationRef(lastMutationAtRef);
-    const res = await fetch(`/api/members/${memberId}`, {
-      method: "DELETE",
-    });
+    const res = await fetch(
+      `/api/members/${memberId}?actorId=${encodeURIComponent(activeMember.id)}`,
+      { method: "DELETE" }
+    );
     if (res.ok) {
       touchMutationRef(lastMutationAtRef);
       const remainingMembers = members.filter((m) => m.id !== memberId);
@@ -1124,11 +1104,11 @@ export function WorkspaceApp({
           <div className="flex items-center justify-between px-1.5">
             <div className="flex items-center gap-2">
               <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-zinc-900 text-white">
-                <Anchor className="h-4 w-4" />
+                <Terminal className="h-4 w-4" />
               </div>
               <div>
                 <h1 className="text-sm font-semibold tracking-tight text-zinc-900">
-                  Anchor Dev
+                  DevBoard
                 </h1>
                 <p className="text-[10px] text-zinc-400">
                   Engineering tasks &amp; @ai standup
@@ -1137,76 +1117,116 @@ export function WorkspaceApp({
             </div>
           </div>
 
-          {/* Radar */}
+          {/* Views */}
           <div className="space-y-1">
             <p className="px-2 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-              Release Radar
+              Board Views
             </p>
-            <button
-              type="button"
-              onClick={() => setSelectedView("all-major")}
-              className={cn(
-                "flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium transition-colors cursor-pointer",
-                isGlobalMajorView
-                  ? "bg-amber-50 text-amber-900"
-                  : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
-              )}
-            >
-              <span className="flex items-center gap-2">
-                <Anchor
+            {(
+              [
+                { id: "all", label: "All Open", count: filterCounts.all },
+                { id: "major", label: "P0 / Major", count: filterCounts.major },
+                { id: "bugs", label: "Bugs & Hotfixes", count: filterCounts.bugs },
+                { id: "blocked", label: "Blocked", count: filterCounts.blocked },
+                { id: "mine", label: "My Tasks", count: filterCounts.mine },
+              ] as const
+            ).map((view) => {
+              const active = filterMode === view.id;
+              return (
+                <button
+                  key={view.id}
+                  type="button"
+                  onClick={() => setFilterMode(view.id)}
                   className={cn(
-                    "h-3.5 w-3.5",
-                    isGlobalMajorView ? "text-amber-600" : "text-zinc-400"
+                    "flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+                    active
+                      ? view.id === "major"
+                        ? "bg-amber-50 text-amber-900"
+                        : "bg-zinc-900 text-white"
+                      : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
                   )}
-                />
-                All P0 &amp; Blocked
-              </span>
-              {totalOpenMajorCount > 0 && (
-                <span className="rounded-full bg-amber-200/70 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
-                  {totalOpenMajorCount}
-                </span>
-              )}
-            </button>
+                >
+                  <span className="flex items-center gap-2">
+                    {view.id === "major" && (
+                      <Flag
+                        className={cn(
+                          "h-3 w-3",
+                          active ? "text-amber-600" : "text-zinc-400"
+                        )}
+                      />
+                    )}
+                    {view.label}
+                  </span>
+                  {view.count > 0 && (
+                    <span
+                      className={cn(
+                        "rounded-full px-1.5 py-0.5 text-[10px] font-semibold",
+                        active
+                          ? view.id === "major"
+                            ? "bg-amber-200/80 text-amber-900"
+                            : "bg-white/20 text-white"
+                          : "bg-zinc-100 text-zinc-600"
+                      )}
+                    >
+                      {view.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
 
-          {/* Groups */}
-          <div className="space-y-1">
+          {/* Single Team Members & Admin User Control */}
+          <div className="space-y-1.5">
             <div className="flex items-center justify-between px-2">
               <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                Groups
+                Team ({currentGroupMembers.length})
               </p>
-              <button
-                type="button"
-                onClick={() => setShowNewGroup((v) => !v)}
-                title="Create new group"
-                className="rounded p-0.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
-              >
-                <Plus className="h-3.5 w-3.5" />
-              </button>
+              {activeMember.isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMemberError(null);
+                    setShowNewMember((v) => !v);
+                  }}
+                  title="Admin: Add new user"
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-indigo-600 hover:bg-indigo-50 cursor-pointer"
+                >
+                  <UserPlus className="h-3 w-3" />
+                  Add User
+                </button>
+              )}
             </div>
 
-            {showNewGroup && (
+            {activeMember.isAdmin && showNewMember && (
               <form
-                onSubmit={handleCreateGroup}
-                className="mb-2 space-y-1.5 rounded-lg border border-zinc-200 bg-zinc-50 p-2"
+                onSubmit={handleCreateMember}
+                className="space-y-1.5 rounded-lg border border-indigo-200/80 bg-indigo-50/30 p-2"
               >
                 <input
                   type="text"
                   autoFocus
-                  value={newGroupName}
-                  onChange={(e) => setNewGroupName(e.target.value)}
-                  placeholder="Squad name (e.g. Backend, QA)"
+                  value={newMemberName}
+                  onChange={(e) => setNewMemberName(e.target.value)}
+                  placeholder="Full name..."
                   className="w-full rounded border border-zinc-200 bg-white px-2 py-1 text-xs focus:border-zinc-400 focus:outline-none"
                 />
                 <input
                   type="text"
-                  value={newGroupDesc}
-                  onChange={(e) => setNewGroupDesc(e.target.value)}
-                  placeholder="Short description..."
+                  value={newMemberEmail}
+                  onChange={(e) => setNewMemberEmail(e.target.value)}
+                  placeholder="Gmail or ID (optional)"
                   className="w-full rounded border border-zinc-200 bg-white px-2 py-1 text-xs focus:border-zinc-400 focus:outline-none"
                 />
-                {groupError && (
-                  <p className="text-[11px] text-rose-600">{groupError}</p>
+                <input
+                  type="text"
+                  value={newMemberRole}
+                  onChange={(e) => setNewMemberRole(e.target.value)}
+                  placeholder="Role (e.g. Backend, QA)"
+                  className="w-full rounded border border-zinc-200 bg-white px-2 py-1 text-xs focus:border-zinc-400 focus:outline-none"
+                />
+                {memberError && (
+                  <p className="text-[11px] text-rose-600">{memberError}</p>
                 )}
                 <div className="flex justify-end gap-1">
                   <Button
@@ -1214,8 +1234,8 @@ export function WorkspaceApp({
                     size="xs"
                     variant="ghost"
                     onClick={() => {
-                      setShowNewGroup(false);
-                      setGroupError(null);
+                      setShowNewMember(false);
+                      setMemberError(null);
                     }}
                   >
                     Cancel
@@ -1223,143 +1243,87 @@ export function WorkspaceApp({
                   <Button
                     type="submit"
                     size="xs"
-                    disabled={!newGroupName.trim() || creatingGroup}
+                    disabled={!newMemberName.trim()}
                   >
-                    {creatingGroup ? "Creating..." : "Create"}
+                    Add User
                   </Button>
                 </div>
               </form>
             )}
 
-            <div className="space-y-0.5">
-              {groups.map((group) => {
-                const active = !isGlobalMajorView && selectedView === group.id;
-                const openMajor = tasks.filter(
-                  (t) =>
-                    t.groupId === group.id && t.isMajor && t.status !== "done"
-                ).length;
-
+            <div className="max-h-52 space-y-1 overflow-y-auto pr-0.5">
+              {members.map((m) => {
+                const mc = getMemberColorClasses(m.color);
+                const isSelf = m.id === activeMember.id;
                 return (
                   <div
-                    key={group.id}
+                    key={m.id}
                     className={cn(
-                      "group flex items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium transition-colors",
-                      active
-                        ? "bg-zinc-900 text-white"
-                        : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
+                      "group flex items-center justify-between gap-1.5 rounded-lg px-2 py-1 text-xs",
+                      isSelf ? "bg-zinc-100/90 font-medium" : "text-zinc-600"
                     )}
                   >
-                    <button
-                      type="button"
-                      onClick={() => setSelectedView(group.id)}
-                      className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
-                    >
-                      <Hash
-                        className={cn(
-                          "h-3.5 w-3.5 shrink-0",
-                          active ? "text-zinc-300" : "text-zinc-400"
-                        )}
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span
+                        className={cn("h-2 w-2 shrink-0 rounded-full", mc.dot)}
                       />
-                      <span className="truncate">{group.name}</span>
-                    </button>
-
-                    <div className="flex items-center gap-1">
-                      {openMajor > 0 && (
-                        <span
-                          className={cn(
-                            "rounded-full px-1.5 py-0.5 text-[10px] font-semibold",
-                            active
-                              ? "bg-amber-400/20 text-amber-300"
-                              : "bg-amber-100 text-amber-800"
-                          )}
-                        >
-                          {openMajor}
+                      <span className="truncate text-zinc-800">{m.name}</span>
+                      {m.isAdmin ? (
+                        <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-indigo-100 px-1 py-0.2 text-[9px] font-semibold text-indigo-700">
+                          <Shield className="h-2.5 w-2.5" />
+                          Admin
+                        </span>
+                      ) : (
+                        <span className="truncate text-[10px] text-zinc-400">
+                          {m.role}
                         </span>
                       )}
-                      {groups.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteGroup(group.id)}
-                          title={`Delete ${group.name}`}
-                          className={cn(
-                            "hidden rounded p-0.5 group-hover:inline-flex cursor-pointer",
-                            active
-                              ? "text-zinc-400 hover:text-rose-300"
-                              : "text-zinc-400 hover:text-rose-600"
-                          )}
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      )}
                     </div>
+                    {activeMember.isAdmin && !m.isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteMember(m.id)}
+                        title={`Remove ${m.name}`}
+                        aria-label={`Remove ${m.name}`}
+                        className="hidden shrink-0 rounded p-0.5 text-zinc-400 hover:bg-rose-50 hover:text-rose-600 group-hover:inline-flex cursor-pointer"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
                   </div>
                 );
               })}
             </div>
+
+            {!activeMember.isAdmin && (
+              <p className="px-2 text-[10px] text-zinc-400">
+                Only the Admin can add or remove users.
+              </p>
+            )}
           </div>
         </div>
 
         {/* Bottom: Active Person & AI Mode */}
         <div className="space-y-2 border-t border-zinc-200/80 pt-3">
           <div className="flex items-center justify-between px-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+            <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
               Signed in as
+              {activeMember.isAdmin && (
+                <span className="rounded bg-indigo-100 px-1 py-0.2 text-[9px] text-indigo-700">
+                  Admin
+                </span>
+              )}
             </span>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setShowNewMember((v) => !v)}
-                title="Add team person"
-                className="rounded p-0.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
-              >
-                <UserPlus className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={handleSwitchUser}
-                title="Switch user / Quick Sign In"
-                className="rounded p-0.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-
-          {showNewMember && (
-            <form
-              onSubmit={handleCreateMember}
-              className="space-y-1.5 rounded-lg border border-zinc-200 bg-zinc-50 p-2"
+            <button
+              type="button"
+              onClick={handleSwitchUser}
+              title="Switch user"
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 cursor-pointer"
             >
-              <input
-                type="text"
-                autoFocus
-                value={newMemberName}
-                onChange={(e) => setNewMemberName(e.target.value)}
-                placeholder="Person name..."
-                className="w-full rounded border border-zinc-200 bg-white px-2 py-1 text-xs focus:border-zinc-400 focus:outline-none"
-              />
-              <input
-                type="text"
-                value={newMemberRole}
-                onChange={(e) => setNewMemberRole(e.target.value)}
-                placeholder="Role (e.g. Backend)"
-                className="w-full rounded border border-zinc-200 bg-white px-2 py-1 text-xs focus:border-zinc-400 focus:outline-none"
-              />
-              <div className="flex justify-end gap-1">
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => setShowNewMember(false)}
-                >
-                  Cancel
-                </Button>
-                <Button type="submit" size="xs">
-                  Add
-                </Button>
-              </div>
-            </form>
-          )}
+              <LogOut className="h-3 w-3" />
+              Switch
+            </button>
+          </div>
 
           <div className="flex items-center gap-1.5">
             <span
@@ -1378,21 +1342,10 @@ export function WorkspaceApp({
             >
               {members.map((m) => (
                 <option key={m.id} value={m.id}>
-                  {m.name} ({m.role})
+                  {m.name} ({m.isAdmin ? "Admin" : m.role})
                 </option>
               ))}
             </select>
-            {members.length > 1 && (
-              <button
-                type="button"
-                onClick={() => void handleDeleteMember(activeMember.id)}
-                title={`Remove ${activeMember.name} from workspace`}
-                aria-label={`Remove ${activeMember.name}`}
-                className="shrink-0 rounded-lg p-1.5 text-zinc-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            )}
           </div>
 
           {currentGroup && (
@@ -1421,20 +1374,10 @@ export function WorkspaceApp({
         {/* Top Mobile/Header Bar */}
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200/80 bg-white px-4 py-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
-            {/* Mobile Group & Person Selectors */}
-            <select
-              aria-label="Select group"
-              value={selectedView}
-              onChange={(e) => setSelectedView(e.target.value)}
-              className="rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1 text-xs font-semibold text-zinc-900 md:hidden"
-            >
-              <option value="all-major">All P0 &amp; Blocked</option>
-              {groups.map((g) => (
-                <option key={g.id} value={g.id}>
-                  #{g.name}
-                </option>
-              ))}
-            </select>
+            {/* Mobile Team & Person Selectors */}
+            <span className="truncate rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1 text-xs font-semibold text-zinc-900 md:hidden">
+              {currentGroup?.name ?? "Dev Team"}
+            </span>
 
             <select
               aria-label="Mobile acting as"
@@ -1451,19 +1394,46 @@ export function WorkspaceApp({
 
             <div className="hidden md:block">
               <div className="flex items-center gap-2">
-                <h2 className="text-base font-semibold tracking-tight text-zinc-900">
-                  {isGlobalMajorView
-                    ? "Release Radar · P0 & Blocked"
-                    : currentGroup?.name ?? "No Groups"}
-                </h2>
+                {editingGroupName && activeMember.isAdmin ? (
+                  <input
+                    type="text"
+                    autoFocus
+                    value={groupNameDraft}
+                    onChange={(e) => setGroupNameDraft(e.target.value)}
+                    onBlur={() => void handleRenameGroup()}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void handleRenameGroup();
+                      if (e.key === "Escape") setEditingGroupName(false);
+                    }}
+                    className="rounded border border-zinc-300 bg-white px-2 py-0.5 text-sm font-semibold text-zinc-900 focus:outline-none"
+                  />
+                ) : (
+                  <>
+                    <h2 className="text-base font-semibold tracking-tight text-zinc-900">
+                      {currentGroup?.name ?? "Dev Team"}
+                    </h2>
+                    {activeMember.isAdmin && currentGroup && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGroupNameDraft(currentGroup.name);
+                          setEditingGroupName(true);
+                        }}
+                        title="Rename team group"
+                        className="rounded p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
+                    )}
+                  </>
+                )}
                 <span className="text-xs text-zinc-400">
                   {openTasks.length} open
                 </span>
               </div>
               <p className="text-xs text-zinc-500">
-                {isGlobalMajorView
-                  ? "Every P0 item and blocked task across engineering squads in one view."
-                  : currentGroup?.description || "Dev tasks, bugs, branches, and @ai standup"}
+                {currentGroup?.description ||
+                  "Dev tasks, bugs, branches, and @ai standup"}
               </p>
             </div>
           </div>
@@ -1537,7 +1507,7 @@ export function WorkspaceApp({
                         : "border-zinc-200 bg-zinc-50 text-zinc-600 hover:bg-zinc-100"
                     )}
                   >
-                    <Anchor className="h-3 w-3" />
+                    <Flag className="h-3 w-3" />
                     P0 / Major
                   </button>
 
@@ -1610,9 +1580,7 @@ export function WorkspaceApp({
                   </div>
                 </div>
 
-                {(parsedPreview.groupId ||
-                  parsedPreview.dueDate ||
-                  parsedPreview.assigneeId ||
+                {(parsedPreview.dueDate ||
                   parsedPreview.branch ||
                   parsedPreview.kind !== "feature") && (
                   <div className="flex items-center gap-1.5 text-[11px] text-zinc-500">
@@ -1622,15 +1590,6 @@ export function WorkspaceApp({
                     {parsedPreview.branch && (
                       <Badge variant="muted" className="font-mono">
                         {parsedPreview.branch}
-                      </Badge>
-                    )}
-                    {parsedPreview.groupId && (
-                      <Badge variant="default">
-                        #
-                        {
-                          groups.find((g) => g.id === parsedPreview.groupId)
-                            ?.slug
-                        }
                       </Badge>
                     )}
                     {parsedPreview.dueDate && (
@@ -1643,12 +1602,12 @@ export function WorkspaceApp({
               </div>
             </form>
 
-            {/* Never-Miss Major Anchor Strip */}
+            {/* Never-Miss P0 / Major Radar Strip */}
             <MajorAnchorStrip
               majorTasks={openMajorTasks}
               groups={groups}
-              members={isGlobalMajorView ? members : currentGroupMembers}
-              showGroupLabel={isGlobalMajorView}
+              members={currentGroupMembers}
+              showGroupLabel={false}
               onStatusChange={(id, status) => handleUpdateTask(id, { status })}
               onAskAiAboutTask={handleAskAiAboutTask}
             />
@@ -1705,8 +1664,8 @@ export function WorkspaceApp({
                     key={task.id}
                     task={task}
                     group={groups.find((g) => g.id === task.groupId)}
-                    members={isGlobalMajorView ? members : currentGroupMembers}
-                    showGroupBadge={isGlobalMajorView}
+                    members={currentGroupMembers}
+                    showGroupBadge={false}
                     onUpdate={handleUpdateTask}
                     onDelete={handleDeleteTask}
                     onAskAi={handleAskAiAboutTask}
@@ -1737,10 +1696,8 @@ export function WorkspaceApp({
                         key={task.id}
                         task={task}
                         group={groups.find((g) => g.id === task.groupId)}
-                        members={
-                          isGlobalMajorView ? members : currentGroupMembers
-                        }
-                        showGroupBadge={isGlobalMajorView}
+                        members={currentGroupMembers}
+                        showGroupBadge={false}
                         onUpdate={handleUpdateTask}
                         onDelete={handleDeleteTask}
                         onAskAi={handleAskAiAboutTask}
@@ -2000,9 +1957,10 @@ export function WorkspaceApp({
             </div>
 
             <p className="mt-3 text-xs leading-relaxed text-zinc-600">
-              A <strong>free Gemini API key</strong> saved here works{" "}
-              <strong>only inside {currentGroup.name}</strong>. Other groups
-              stay on built-in Instant AI unless a member adds a key for them.
+              A <strong>free Gemini API key</strong> saved here powers{" "}
+              <strong>@ai</strong> for everyone in{" "}
+              <strong>{currentGroup.name}</strong>. Without a key, the workspace
+              uses built-in Instant AI automatically.
             </p>
             <a
               href="https://aistudio.google.com/apikey"

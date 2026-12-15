@@ -58,7 +58,7 @@ export async function POST(req: Request) {
       aiMessage = createMessage({
         groupId: targetGroupId,
         authorId: "ai",
-        authorName: "Anchor AI",
+        authorName: "Dev AI",
         authorType: "ai",
         content: reply.content,
         relatedTaskId:

@@ -2,9 +2,9 @@
 
 import { useState } from "react";
 import {
-  Anchor,
   Check,
   Circle,
+  Flag,
   GitBranch,
   MessageSquarePlus,
   Sparkles,
@@ -140,7 +140,7 @@ export function TaskRow({
           </span>
           {task.isMajor && !isDone && (
             <Badge variant="major">
-              <Anchor className="h-2.5 w-2.5" />
+              <Flag className="h-2.5 w-2.5" />
               P0
             </Badge>
           )}
@@ -362,7 +362,7 @@ export function TaskRow({
               : "text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
           )}
         >
-          <Anchor className="h-3.5 w-3.5" />
+          <Flag className="h-3.5 w-3.5" />
         </button>
 
         {!task.notes && !editingNote && (

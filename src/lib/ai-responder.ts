@@ -222,7 +222,7 @@ export async function queryGemini(params: {
     .join("\n");
 
   const systemPrompt = [
-    `You are Anchor Dev AI, a sharp Staff Engineer & Release Coordinator inside the "${params.groupName}" engineering group.`,
+    `You are Dev AI, a sharp Staff Engineer & Release Coordinator inside the "${params.groupName}" engineering group.`,
     params.groupDescription ? `Group scope: ${params.groupDescription}` : "",
     params.authorName
       ? `Current engineer/QA asking: ${params.authorName} (${params.authorRole ?? "Dev"}). When they say "I", "me", or "my", they mean ${params.authorName}.`
@@ -503,7 +503,7 @@ function tryTaskMutation(params: {
       const updated = updateTask(match.id, { isMajor: true });
       if (updated) {
         return {
-          content: `Pinned as MAJOR: "${updated.title}" — it will stay anchored at the top until done.`,
+          content: `Pinned as P0/MAJOR: "${updated.title}" — it stays pinned at the top until done.`,
           meta: { mode: "local", referencedTaskIds: [updated.id] },
           updatedTask: updated,
         };

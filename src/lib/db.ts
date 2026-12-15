@@ -43,8 +43,10 @@ function initSchema(db: DatabaseSync): void {
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
       role TEXT NOT NULL DEFAULT 'Member',
+      email TEXT,
       initials TEXT NOT NULL,
-      color TEXT NOT NULL DEFAULT 'slate'
+      color TEXT NOT NULL DEFAULT 'slate',
+      is_admin INTEGER NOT NULL DEFAULT 0
     );
 
     CREATE TABLE IF NOT EXISTS group_members (
@@ -125,6 +127,9 @@ function initSchema(db: DatabaseSync): void {
   if (!memberCols.some((c) => c.name === "email")) {
     db.exec("ALTER TABLE members ADD COLUMN email TEXT");
   }
+  if (!memberCols.some((c) => c.name === "is_admin")) {
+    db.exec("ALTER TABLE members ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0");
+  }
 
   const taskCols = db
     .prepare("PRAGMA table_info(tasks)")
@@ -135,6 +140,38 @@ function initSchema(db: DatabaseSync): void {
   if (!taskCols.some((c) => c.name === "branch")) {
     db.exec("ALTER TABLE tasks ADD COLUMN branch TEXT NOT NULL DEFAULT ''");
   }
+}
+
+function ensureSingleAdmin(db: DatabaseSync): void {
+  const admins = db
+    .prepare("SELECT id FROM members WHERE is_admin = 1 ORDER BY rowid ASC")
+    .all() as Array<{ id: string }>;
+
+  if (admins.length === 1) return;
+
+  if (admins.length === 0) {
+    const first = db
+      .prepare(
+        `SELECT id FROM members
+         ORDER BY
+           CASE
+             WHEN id = 'you' THEN 0
+             WHEN LOWER(role) IN ('admin', 'owner') THEN 1
+             ELSE 2
+           END,
+           rowid ASC
+         LIMIT 1`
+      )
+      .get() as { id: string } | undefined;
+    if (first) {
+      db.prepare("UPDATE members SET is_admin = 1 WHERE id = ?").run(first.id);
+    }
+    return;
+  }
+
+  // Strictly one admin: keep the first and demote extras
+  const keepId = admins[0].id;
+  db.prepare("UPDATE members SET is_admin = 0 WHERE id != ?").run(keepId);
 }
 
 function ensureMinimalDefaults(db: DatabaseSync): void {
@@ -149,31 +186,39 @@ function ensureMinimalDefaults(db: DatabaseSync): void {
 
   if (memberRow.count === 0) {
     db.prepare(
-      "INSERT INTO members (id, name, role, initials, color) VALUES (?, ?, ?, ?, ?)"
-    ).run("you", "You", "Owner", "YO", "indigo");
+      "INSERT INTO members (id, name, role, initials, color, is_admin) VALUES (?, ?, ?, ?, ?, 1)"
+    ).run("you", "Admin", "Admin", "AD", "indigo");
   }
 
-  // Start with a single clean, empty Dev Group (0 pre-existing tasks, 0 pre-existing messages)
+  ensureSingleAdmin(db);
+
+  // Single-group workspace: ensure one primary engineering group exists
   if (groupRow.count === 0) {
     db.prepare(
       "INSERT INTO groups (id, name, slug, description, color, invite_code, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
     ).run(
       "dev-group",
-      "Dev Group",
+      "Dev Team",
       "dev",
-      "Tasks and @ai group thread",
+      "Tasks, bugs, branches, and @ai standup",
       "indigo",
       crypto.randomUUID().slice(0, 8),
       nowIso
     );
+  }
 
-    const firstMember = db
-      .prepare("SELECT id FROM members LIMIT 1")
-      .get() as { id: string } | undefined;
-    if (firstMember) {
-      db.prepare(
-        "INSERT OR IGNORE INTO group_members (group_id, member_id) VALUES (?, ?)"
-      ).run("dev-group", firstMember.id);
+  const primaryGroup = db
+    .prepare("SELECT id FROM groups ORDER BY created_at ASC LIMIT 1")
+    .get() as { id: string } | undefined;
+  if (primaryGroup) {
+    const allMembers = db
+      .prepare("SELECT id FROM members")
+      .all() as Array<{ id: string }>;
+    const insertGm = db.prepare(
+      "INSERT OR IGNORE INTO group_members (group_id, member_id) VALUES (?, ?)"
+    );
+    for (const m of allMembers) {
+      insertGm.run(primaryGroup.id, m.id);
     }
   }
 }
@@ -315,55 +360,60 @@ export function setGroupGeminiModel(groupId: string, model: string): void {
 
 export function getWorkspaceSnapshot(): WorkspaceSnapshot {
   const db = getDb();
-  const groupRows = db
-    .prepare("SELECT * FROM groups ORDER BY created_at ASC")
-    .all() as Array<Record<string, unknown>>;
-  const groups: Group[] = groupRows.map((r) => ({
-    id: String(r.id),
-    name: String(r.name),
-    slug: String(r.slug),
-    description: String(r.description ?? ""),
-    color: String(r.color ?? "indigo"),
-    inviteCode: String(r.invite_code ?? ""),
-    createdAt: String(r.created_at),
-  }));
+  const primaryGroupRow = db
+    .prepare("SELECT * FROM groups ORDER BY created_at ASC LIMIT 1")
+    .get() as Record<string, unknown> | undefined;
+  const groups: Group[] = primaryGroupRow
+    ? [
+        {
+          id: String(primaryGroupRow.id),
+          name: String(primaryGroupRow.name),
+          slug: String(primaryGroupRow.slug),
+          description: String(primaryGroupRow.description ?? ""),
+          color: String(primaryGroupRow.color ?? "indigo"),
+          inviteCode: String(primaryGroupRow.invite_code ?? ""),
+          createdAt: String(primaryGroupRow.created_at),
+        },
+      ]
+    : [];
+  const primaryGroupId = groups[0]?.id ?? null;
 
   const memberRows = db
-    .prepare("SELECT * FROM members ORDER BY name ASC")
+    .prepare("SELECT * FROM members ORDER BY is_admin DESC, name ASC")
     .all() as Array<Record<string, unknown>>;
-  const members: Member[] = memberRows.map((r) => ({
-    id: String(r.id),
-    name: String(r.name),
-    role: String(r.role ?? "Member"),
-    email: r.email ? String(r.email) : null,
-    initials: String(r.initials),
-    color: String(r.color ?? "slate"),
-  }));
+  const members: Member[] = memberRows.map(mapMemberRow);
 
-  const gmRows = db
-    .prepare("SELECT group_id, member_id FROM group_members")
-    .all() as Array<{ group_id: string; member_id: string }>;
+  const gmRows = primaryGroupId
+    ? (db
+        .prepare("SELECT group_id, member_id FROM group_members WHERE group_id = ?")
+        .all(primaryGroupId) as Array<{ group_id: string; member_id: string }>)
+    : [];
   const groupMembers: Record<string, string[]> = {};
-  for (const row of gmRows) {
-    if (!groupMembers[row.group_id]) groupMembers[row.group_id] = [];
-    groupMembers[row.group_id].push(row.member_id);
+  if (primaryGroupId) {
+    groupMembers[primaryGroupId] = gmRows.map((r) => r.member_id);
   }
 
-  const taskRows = db
-    .prepare(
-      "SELECT * FROM tasks ORDER BY is_major DESC, CASE WHEN status = 'done' THEN 1 ELSE 0 END ASC, COALESCE(due_date, '9999-12-31') ASC, created_at DESC"
-    )
-    .all() as Array<Record<string, unknown>>;
+  const taskRows = primaryGroupId
+    ? (db
+        .prepare(
+          "SELECT * FROM tasks WHERE group_id = ? ORDER BY is_major DESC, CASE WHEN status = 'done' THEN 1 ELSE 0 END ASC, COALESCE(due_date, '9999-12-31') ASC, created_at DESC"
+        )
+        .all(primaryGroupId) as Array<Record<string, unknown>>)
+    : [];
   const tasks = taskRows.map(mapTask);
 
-  const msgRows = db
-    .prepare("SELECT * FROM messages ORDER BY created_at ASC")
-    .all() as Array<Record<string, unknown>>;
+  const msgRows = primaryGroupId
+    ? (db
+        .prepare("SELECT * FROM messages WHERE group_id = ? ORDER BY created_at ASC")
+        .all(primaryGroupId) as Array<Record<string, unknown>>)
+    : [];
   const messages = msgRows.map(mapMessage);
 
-  const inviteRows = db
-    .prepare("SELECT * FROM group_invites ORDER BY created_at DESC")
-    .all() as Array<Record<string, unknown>>;
+  const inviteRows = primaryGroupId
+    ? (db
+        .prepare("SELECT * FROM group_invites WHERE group_id = ? ORDER BY created_at DESC")
+        .all(primaryGroupId) as Array<Record<string, unknown>>)
+    : [];
   const invites: GroupInvite[] = inviteRows.map((r) => ({
     id: String(r.id),
     groupId: String(r.group_id),
@@ -630,6 +680,48 @@ export function setGroupMembership(
   return rows.map((r) => r.member_id);
 }
 
+export function updateGroup(
+  id: string,
+  patch: { name?: string; description?: string }
+): Group | null {
+  const db = getDb();
+  const row = db.prepare("SELECT * FROM groups WHERE id = ?").get(id) as
+    | Record<string, unknown>
+    | undefined;
+  if (!row) return null;
+
+  const nextName =
+    patch.name !== undefined && patch.name.trim()
+      ? patch.name.trim()
+      : String(row.name);
+  const nextSlug =
+    nextName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || String(row.slug);
+  const nextDesc =
+    patch.description !== undefined
+      ? patch.description.trim()
+      : String(row.description ?? "");
+
+  db.prepare("UPDATE groups SET name = ?, slug = ?, description = ? WHERE id = ?").run(
+    nextName,
+    nextSlug,
+    nextDesc,
+    id
+  );
+
+  return {
+    id: String(row.id),
+    name: nextName,
+    slug: nextSlug,
+    description: nextDesc,
+    color: String(row.color ?? "indigo"),
+    inviteCode: String(row.invite_code ?? ""),
+    createdAt: String(row.created_at),
+  };
+}
+
 export function deleteGroup(id: string): boolean {
   const db = getDb();
   const res = db.prepare("DELETE FROM groups WHERE id = ?").run(id);
@@ -648,6 +740,116 @@ function mapMemberRow(r: Record<string, unknown>): Member {
     email: r.email ? String(r.email) : null,
     initials: String(r.initials),
     color: String(r.color ?? "slate"),
+    isAdmin: Boolean(r.is_admin),
+  };
+}
+
+export function getPrimaryGroupId(): string | null {
+  const db = getDb();
+  const row = db
+    .prepare("SELECT id FROM groups ORDER BY created_at ASC LIMIT 1")
+    .get() as { id: string } | undefined;
+  return row ? row.id : null;
+}
+
+export function getMemberById(id: string): Member | null {
+  const db = getDb();
+  const row = db.prepare("SELECT * FROM members WHERE id = ?").get(id) as
+    | Record<string, unknown>
+    | undefined;
+  return row ? mapMemberRow(row) : null;
+}
+
+export function isMemberAdmin(id?: string | null): boolean {
+  if (!id || !id.trim()) return false;
+  const db = getDb();
+  const row = db
+    .prepare("SELECT is_admin FROM members WHERE id = ?")
+    .get(id.trim()) as { is_admin: number } | undefined;
+  return Boolean(row?.is_admin);
+}
+
+export function hasMatchingMemberOrPendingInvite(input: {
+  name: string;
+  email?: string | null;
+  groupId?: string;
+}): boolean {
+  const db = getDb();
+  const cleanName = input.name.trim().toLowerCase();
+  const cleanEmail = input.email?.trim().toLowerCase() || "";
+
+  if (cleanEmail) {
+    const existingByEmail = db
+      .prepare(
+        "SELECT 1 FROM members WHERE LOWER(email) = ? OR LOWER(name) = ? LIMIT 1"
+      )
+      .get(cleanEmail, cleanName);
+    if (existingByEmail) return true;
+  } else if (cleanName) {
+    const existingByName = db
+      .prepare("SELECT 1 FROM members WHERE LOWER(name) = ? LIMIT 1")
+      .get(cleanName);
+    if (existingByName) return true;
+  }
+
+  const targetGroupId = input.groupId ?? getPrimaryGroupId();
+  const candidates = [cleanEmail, cleanName].filter(Boolean);
+  for (const ident of candidates) {
+    const inv = targetGroupId
+      ? db
+          .prepare(
+            "SELECT 1 FROM group_invites WHERE group_id = ? AND LOWER(identifier) = ? LIMIT 1"
+          )
+          .get(targetGroupId, ident)
+      : db
+          .prepare(
+            "SELECT 1 FROM group_invites WHERE LOWER(identifier) = ? LIMIT 1"
+          )
+          .get(ident);
+    if (inv) return true;
+  }
+  return false;
+}
+
+export function updateMember(
+  id: string,
+  patch: { name?: string; role?: string; email?: string | null }
+): Member | null {
+  const db = getDb();
+  const row = db.prepare("SELECT * FROM members WHERE id = ?").get(id) as
+    | Record<string, unknown>
+    | undefined;
+  if (!row) return null;
+
+  const current = mapMemberRow(row);
+  const nextName =
+    patch.name !== undefined && patch.name.trim()
+      ? patch.name.trim()
+      : current.name;
+  const parts = nextName.split(/\s+/).filter(Boolean);
+  const nextInitials =
+    parts.length >= 2
+      ? `${parts[0][0]}${parts[1][0]}`.toUpperCase()
+      : nextName.slice(0, 2).toUpperCase();
+  const nextRole =
+    patch.role !== undefined && patch.role.trim()
+      ? patch.role.trim()
+      : current.role;
+  const nextEmail =
+    patch.email !== undefined
+      ? patch.email?.trim().toLowerCase() || null
+      : current.email ?? null;
+
+  db.prepare(
+    "UPDATE members SET name = ?, role = ?, email = ?, initials = ? WHERE id = ?"
+  ).run(nextName, nextRole, nextEmail, nextInitials, id);
+
+  return {
+    ...current,
+    name: nextName,
+    role: nextRole,
+    email: nextEmail,
+    initials: nextInitials,
   };
 }
 
@@ -711,6 +913,8 @@ export function createMember(input: {
       .get(cleanName) as Record<string, unknown> | undefined;
   }
 
+  const targetGroupId = input.groupId ?? getPrimaryGroupId() ?? undefined;
+
   if (existingRow) {
     const existingMember = mapMemberRow(existingRow);
     if (cleanEmail && !existingMember.email) {
@@ -721,11 +925,11 @@ export function createMember(input: {
       existingMember.email = cleanEmail;
     }
     const joinedGroupIds: string[] = [];
-    if (input.groupId) {
+    if (targetGroupId) {
       db.prepare(
         "INSERT OR IGNORE INTO group_members (group_id, member_id) VALUES (?, ?)"
-      ).run(input.groupId, existingMember.id);
-      joinedGroupIds.push(input.groupId);
+      ).run(targetGroupId, existingMember.id);
+      joinedGroupIds.push(targetGroupId);
     }
     const claimed = claimPendingInvitesForMember(existingMember.id, [
       existingMember.email,
@@ -775,7 +979,7 @@ export function createMember(input: {
     ) ?? palette[0];
 
   db.prepare(
-    "INSERT INTO members (id, name, role, email, initials, color) VALUES (?, ?, ?, ?, ?, ?)"
+    "INSERT INTO members (id, name, role, email, initials, color, is_admin) VALUES (?, ?, ?, ?, ?, ?, 0)"
   ).run(
     id,
     cleanName,
@@ -786,11 +990,11 @@ export function createMember(input: {
   );
 
   const joinedGroupIds: string[] = [];
-  if (input.groupId) {
+  if (targetGroupId) {
     db.prepare(
       "INSERT OR IGNORE INTO group_members (group_id, member_id) VALUES (?, ?)"
-    ).run(input.groupId, id);
-    joinedGroupIds.push(input.groupId);
+    ).run(targetGroupId, id);
+    joinedGroupIds.push(targetGroupId);
   }
   const claimed = claimPendingInvitesForMember(id, [cleanEmail, cleanName]);
   for (const gid of claimed) {
@@ -805,6 +1009,7 @@ export function createMember(input: {
       email: cleanEmail,
       initials,
       color,
+      isAdmin: false,
     },
     existing: false,
     joinedGroupIds,
@@ -890,7 +1095,11 @@ export function cancelGroupInvite(inviteId: string): boolean {
 
 export function deleteMember(id: string): boolean {
   const db = getDb();
-  const res = db.prepare("DELETE FROM members WHERE id = ?").run(id);
+  const row = db
+    .prepare("SELECT is_admin FROM members WHERE id = ?")
+    .get(id) as { is_admin: number } | undefined;
+  if (!row || row.is_admin) return false;
+  const res = db.prepare("DELETE FROM members WHERE id = ? AND is_admin = 0").run(id);
   return Number(res.changes) > 0;
 }
 

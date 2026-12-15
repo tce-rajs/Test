@@ -2,9 +2,9 @@
 
 import {
   AlertTriangle,
-  Anchor,
   CheckCircle2,
   Clock,
+  Flag,
   GitBranch,
   Sparkles,
 } from "lucide-react";
@@ -74,7 +74,7 @@ export function MajorAnchorStrip({
       <div className="mb-2.5 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-amber-100 text-amber-700">
-            <Anchor className="h-3.5 w-3.5" />
+            <Flag className="h-3.5 w-3.5" />
           </span>
           <div>
             <h2 className="text-xs font-semibold tracking-tight text-zinc-900">

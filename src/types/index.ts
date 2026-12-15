@@ -19,6 +19,7 @@ export interface Member {
   email?: string | null;
   initials: string;
   color: string;
+  isAdmin: boolean;
 }
 
 export interface GroupInvite {

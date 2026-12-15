@@ -1,22 +1,43 @@
 import { NextResponse } from "next/server";
-import { deleteGroup } from "@/lib/db";
+import { isMemberAdmin, updateGroup } from "@/lib/db";
 
-export async function DELETE(
-  _req: Request,
+export async function PATCH(
+  req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
     const { id } = await context.params;
-    const deleted = deleteGroup(id);
-    if (!deleted) {
+    const body = (await req.json()) as {
+      actorId?: string | null;
+      name?: string;
+      description?: string;
+    };
+    if (!isMemberAdmin(body.actorId)) {
+      return NextResponse.json(
+        { error: "Only the team Admin can update the group details." },
+        { status: 403 }
+      );
+    }
+    const group = updateGroup(id, {
+      name: body.name,
+      description: body.description,
+    });
+    if (!group) {
       return NextResponse.json({ error: "Group not found" }, { status: 404 });
     }
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ group });
   } catch (err) {
-    console.error("DELETE /api/groups/[id] failed:", err);
+    console.error("PATCH /api/groups/[id] failed:", err);
     return NextResponse.json(
-      { error: "Failed to delete group" },
+      { error: "Failed to update group" },
       { status: 500 }
     );
   }
+}
+
+export async function DELETE() {
+  return NextResponse.json(
+    { error: "Single-group workspace: cannot delete the main group." },
+    { status: 403 }
+  );
 }
