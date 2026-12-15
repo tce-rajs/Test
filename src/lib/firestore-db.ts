@@ -87,6 +87,8 @@ async function ensureSeeded(fs: Firestore): Promise<void> {
 
     batch.set(fs.collection("groups").doc(INITIAL_GROUP.id), {
       ...INITIAL_GROUP,
+      inviteCode: crypto.randomUUID().slice(0, 8),
+      createdAt: new Date().toISOString(),
       memberIds: INITIAL_MEMBERS.map((m) => m.id),
     });
 
