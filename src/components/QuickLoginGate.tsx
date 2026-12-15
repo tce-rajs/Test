@@ -36,7 +36,7 @@ export function QuickLoginGate({
     try {
       await onJoinByName(
         name.trim(),
-        "Member",
+        "",
         email.trim() || undefined
       );
       setName("");
@@ -119,11 +119,11 @@ export function QuickLoginGate({
                         <Shield className="h-2.5 w-2.5" />
                         Admin
                       </span>
-                    ) : (
+                    ) : m.role ? (
                       <span className="text-[10px] text-zinc-400">
                         ({m.role})
                       </span>
-                    )}
+                    ) : null}
                   </button>
                 );
               })}

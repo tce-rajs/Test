@@ -124,7 +124,7 @@ export function GroupThread({
           ...members.map((m) => ({
             id: m.id,
             label: `@${m.name}`,
-            sub: m.role,
+            sub: m.role || (m.isAdmin ? "Admin" : ""),
           })),
         ].filter((opt) =>
           opt.label.slice(1).toLowerCase().startsWith(mentionQuery)
@@ -356,7 +356,7 @@ export function GroupThread({
                       try {
                         await onInviteIdentifier(
                           inviteIdentifierInput.trim(),
-                          inviteRoleInput.trim() || "Member"
+                          inviteRoleInput.trim()
                         );
                         setInviteIdentifierInput("");
                         setInviteRoleInput("");
@@ -377,7 +377,7 @@ export function GroupThread({
                       type="text"
                       value={inviteRoleInput}
                       onChange={(e) => setInviteRoleInput(e.target.value)}
-                      placeholder="Role"
+                      placeholder="Role (opt.)"
                       className="w-14 rounded-md border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] focus:border-zinc-400 focus:bg-white focus:outline-none"
                     />
                     <button
@@ -412,10 +412,12 @@ export function GroupThread({
                             className="flex items-center justify-between gap-1 rounded bg-zinc-50 px-1.5 py-1 text-[10px]"
                           >
                             <span className="truncate font-medium text-zinc-700">
-                              {inv.identifier}{" "}
-                              <span className="text-zinc-400">
-                                ({inv.role})
-                              </span>
+                              {inv.identifier}
+                              {inv.role ? (
+                                <span className="ml-1 text-zinc-400">
+                                  ({inv.role})
+                                </span>
+                              ) : null}
                             </span>
                             <div className="flex shrink-0 items-center gap-1">
                               {inv.identifier.includes("@") && (
@@ -509,7 +511,7 @@ export function GroupThread({
                     try {
                       await onAddNewMemberToGroup(
                         newPersonName.trim(),
-                        newPersonRole.trim() || "Member"
+                        newPersonRole.trim()
                       );
                       setNewPersonName("");
                       setNewPersonRole("");

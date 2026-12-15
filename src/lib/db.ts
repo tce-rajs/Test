@@ -42,7 +42,7 @@ function initSchema(db: DatabaseSync): void {
     CREATE TABLE IF NOT EXISTS members (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
-      role TEXT NOT NULL DEFAULT 'Member',
+      role TEXT NOT NULL DEFAULT '',
       email TEXT,
       initials TEXT NOT NULL,
       color TEXT NOT NULL DEFAULT 'slate',
@@ -97,7 +97,7 @@ function initSchema(db: DatabaseSync): void {
       id TEXT PRIMARY KEY,
       group_id TEXT NOT NULL,
       identifier TEXT NOT NULL,
-      role TEXT NOT NULL DEFAULT 'Member',
+      role TEXT NOT NULL DEFAULT '',
       invited_by_id TEXT,
       created_at TEXT NOT NULL,
       UNIQUE (group_id, identifier),
@@ -424,7 +424,7 @@ export function getWorkspaceSnapshot(): WorkspaceSnapshot {
     id: String(r.id),
     groupId: String(r.group_id),
     identifier: String(r.identifier),
-    role: String(r.role ?? "Member"),
+    role: String(r.role ?? ""),
     invitedById: r.invited_by_id ? String(r.invited_by_id) : null,
     createdAt: String(r.created_at),
   }));
@@ -742,7 +742,7 @@ function mapMemberRow(r: Record<string, unknown>): Member {
   return {
     id: String(r.id),
     name: String(r.name),
-    role: String(r.role ?? "Member"),
+    role: String(r.role ?? ""),
     email: r.email ? String(r.email) : null,
     initials: String(r.initials),
     color: String(r.color ?? "slate"),
@@ -838,9 +838,7 @@ export function updateMember(
       ? `${parts[0][0]}${parts[1][0]}`.toUpperCase()
       : nextName.slice(0, 2).toUpperCase();
   const nextRole =
-    patch.role !== undefined && patch.role.trim()
-      ? patch.role.trim()
-      : current.role;
+    patch.role !== undefined ? patch.role.trim() : current.role;
   const nextEmail =
     patch.email !== undefined
       ? patch.email?.trim().toLowerCase() || null
@@ -984,12 +982,13 @@ export function createMember(input: {
       (counts.get(curr) ?? 0) < (counts.get(best) ?? 0) ? curr : best
     ) ?? palette[0];
 
+  const cleanRole = (input.role ?? "").trim();
   db.prepare(
     "INSERT INTO members (id, name, role, email, initials, color, is_admin) VALUES (?, ?, ?, ?, ?, ?, 0)"
   ).run(
     id,
     cleanName,
-    (input.role ?? "Member").trim() || "Member",
+    cleanRole,
     cleanEmail,
     initials,
     color
@@ -1011,7 +1010,7 @@ export function createMember(input: {
     member: {
       id,
       name: cleanName,
-      role: (input.role ?? "Member").trim() || "Member",
+      role: cleanRole,
       email: cleanEmail,
       initials,
       color,
@@ -1054,7 +1053,7 @@ export function createEmailOrIdInvite(input: {
 
   const nowIso = new Date().toISOString();
   const id = `inv-${crypto.randomUUID().slice(0, 8)}`;
-  const cleanRole = (input.role ?? "Member").trim() || "Member";
+  const cleanRole = (input.role ?? "").trim();
 
   db.prepare(
     `INSERT INTO group_invites (id, group_id, identifier, role, invited_by_id, created_at)
@@ -1085,7 +1084,7 @@ export function createEmailOrIdInvite(input: {
       id: String(row.id),
       groupId: String(row.group_id),
       identifier: String(row.identifier),
-      role: String(row.role ?? "Member"),
+      role: String(row.role ?? ""),
       invitedById: row.invited_by_id ? String(row.invited_by_id) : null,
       createdAt: String(row.created_at),
     },

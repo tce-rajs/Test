@@ -648,7 +648,7 @@ export function WorkspaceApp({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         name: newMemberName,
-        role: newMemberRole || "Member",
+        role: newMemberRole.trim(),
         email: newMemberEmail.trim() || undefined,
         groupId: currentGroup?.id,
         actorId: activeMember.id,
@@ -1268,7 +1268,7 @@ export function WorkspaceApp({
                 type="text"
                 value={newMemberRole}
                 onChange={(e) => setNewMemberRole(e.target.value)}
-                placeholder="Role (e.g. Backend, QA)"
+                placeholder="Role (optional, e.g. Backend, QA)"
                 className="w-full rounded border border-zinc-200 bg-white px-2 py-1 text-xs focus:border-zinc-400 focus:outline-none"
               />
               {memberError && (
@@ -1360,11 +1360,11 @@ export function WorkspaceApp({
                             <Shield className="h-2.5 w-2.5" />
                             Admin
                           </span>
-                        ) : (
+                        ) : m.role ? (
                           <span className="truncate text-[10px] text-zinc-400">
                             {m.role}
                           </span>
-                        )}
+                        ) : null}
                       </button>
                       <div className="flex shrink-0 items-center gap-0.5">
                         {openCount > 0 && (
@@ -1457,7 +1457,11 @@ export function WorkspaceApp({
           >
             {members.map((m) => (
               <option key={m.id} value={m.id}>
-                {m.name} ({m.isAdmin ? "Admin" : m.role})
+                {m.isAdmin
+                  ? `${m.name} (Admin)`
+                  : m.role
+                    ? `${m.name} (${m.role})`
+                    : m.name}
               </option>
             ))}
           </select>

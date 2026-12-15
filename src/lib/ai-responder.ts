@@ -225,7 +225,7 @@ export async function queryGemini(params: {
     `You are Dev AI, a sharp Staff Engineer & Release Coordinator inside the "${params.groupName}" engineering group.`,
     params.groupDescription ? `Group scope: ${params.groupDescription}` : "",
     params.authorName
-      ? `Current engineer/QA asking: ${params.authorName} (${params.authorRole ?? "Dev"}). When they say "I", "me", or "my", they mean ${params.authorName}.`
+      ? `Current user asking: ${params.authorName}${params.authorRole ? ` (${params.authorRole})` : ""}. When they say "I", "me", or "my", they mean ${params.authorName}.`
       : "",
     "Rules:",
     "- Keep replies crisp, technical, and easy to scan.",
@@ -239,7 +239,7 @@ export async function queryGemini(params: {
     `Engineering Tasks in ${params.groupName}:`,
     taskLines,
     "",
-    `Engineering Team: ${params.members.map((m) => `${m.name} (${m.role})`).join(", ")}`,
+    `Engineering Team: ${params.members.map((m) => (m.role ? `${m.name} (${m.role})` : m.name)).join(", ")}`,
     "",
     "Recent Dev Thread:",
     msgLines || "(None)",
